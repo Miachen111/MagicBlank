@@ -8,6 +8,7 @@ h2 { font-size: 1.12rem; margin: 0 0 20px; }
 p { line-height: 1.7; }
 .eyebrow { color: #6ee7cf; font-size: .875rem; letter-spacing: .12em; margin: 0; }
 .badge { border: 1px solid #37796f; color: #9df6df; border-radius: 24px; padding: 9px 16px; white-space: nowrap; font-size: .875rem; }
+.badge.bridge { border-color: #4f9cf9; color: #b8dcff; background: #142842; }
 .intro { color: #afbdcc; max-width: 820px; margin-bottom: 28px; }
 .layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 20px; }
 .panel { background: #121e2b; border: 1px solid #293b4c; border-radius: 16px; padding: 24px; }

@@ -10,15 +10,21 @@ module.exports = {
   flowFile: 'flows.json',
   contextStorage: { default: { module: 'memory' } },
   functionExternalModules: false,
+  webSocketNodeVerifyClient: ({ origin }) => !origin || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin),
   functionGlobalContext: {
     magicblankMapping: Promise.all([
       import('./mapping.mjs'),
       require('node:fs/promises').readFile(require('node:path').resolve(__dirname, '../../shared/buttons.json'), 'utf8'),
       import('./command-tracker.mjs'),
-    ]).then(([mapping, contents, tracker]) => {
+      import('./dashboard-bridge.mjs'),
+    ]).then(([mapping, contents, tracker, bridge]) => {
       const config = JSON.parse(contents);
       if (config.schema_version !== 1 || !Array.isArray(config.buttons)) throw new Error('按鈕設定格式無效');
-      return { create: () => mapping.createMapping(config.buttons), createTracker: () => tracker.createCommandTracker() };
+      return {
+        create: () => mapping.createMapping(config.buttons),
+        createTracker: () => tracker.createCommandTracker(),
+        createDashboardBridge: () => bridge.createDashboardBridge(config.buttons),
+      };
     }),
   },
   editorTheme: { projects: { enabled: false } },

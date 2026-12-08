@@ -19,5 +19,5 @@
 - 影響：shared/PROTOCOL.md 草案區、shared/device-messages.draft.example.json、tools/check_device_draft.py、tools/check_contract.py；既有觸控協定、Node-RED 流程與控制台未改介面。
 - 替代方案：把 touch_down 或 MQTT 發送成功直接視為設備成功，會缺少執行證據；直接接 GPIO 則受硬體型號、接線與正式 session／過期策略未定限制。
 - 驗證：2026-12-08 共用協定檢查通過，四種設備草案範例通過；`python -m unittest discover -s tools -p test_device_draft.py -v` 的 6 項檢查器測試通過；離線模擬仍輸出原本四種觸控事件。
-- 後續原型：本機模擬 LED 執行端與 `iot/device.flows.json`／`command-tracker.mjs` 已使用草案完成本機 Node-RED 映射到模擬執行端的串接；獨立 MQTT 驗收 5/5，隔離端到端聯調 7/7 通過，IoT 相關 28 項 JS 單元測試通過。限 loopback、記憶體去重與本機模擬 session 設定（`--follow-simulated-sessions` 僅為本機展示模式），尚未接入網頁控制台，未實作正式握手、跨重啟策略或硬體控制。操作與驗證紀錄見 iot/local/README.md。
+- 後續原型：本機模擬 LED 執行端、`iot/device.flows.json`／`command-tracker.mjs` 與 `iot/dashboard.flows.json`／`dashboard-bridge.mjs`／`dashboard/bridge-state.mjs` 已使用草案完成本機 Node-RED 與網頁控制台（內建 WebSocket `/ws/magicblank`）的雙向串接；獨立 MQTT 驗收 5/5、Node-RED 映射聯調 7/7、WebSocket 橋接聯調 5/5 與 36 項 JS 單元測試均通過。限 loopback、記憶體去重與本機模擬 session 設定（`--follow-simulated-sessions` 僅為本機展示模式），未實作正式握手、跨重啟策略或硬體控制。操作與驗證紀錄見 iot/local/README.md 與 dashboard/README.md。
 - 狀態：待 A／B 審查；目前只有本機模擬原型，不是正式設備介面或硬體成果。

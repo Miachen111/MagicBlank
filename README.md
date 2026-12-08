@@ -27,6 +27,7 @@ MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，
 | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
 | 改文件、了解事件格式          | 不需第三方套件；閱讀 [事件協定](shared/PROTOCOL.md)                                                      |
 | 不接相機，先看模擬輸出        | 準備 Python 後，執行下方「離線檢查與模擬」                                                              |
+| 跑本機 MQTT／Node-RED／控制台 | 依 [本機快速啟動](iot/local/README.md#重新開機後快速啟動本機全鏈路模擬) 開四個終端機（重開機後亦同）      |
 | 用 Windows 相機看食指或測捏合 | 建立虛擬環境 → 安裝 `requirements-vision.txt` → 準備模型 → 執行測試程式                            |
 | 在 Windows 做離線雙目校正     | 使用獨立環境與 `requirements-calibration.txt`，依 [校正指南](docs/STEREO_CALIBRATION.md) 操作          |
 | 在 Pi 擷取雙目影像            | 先讀 [相機設定](docs/CAMERA_SETUP.md) 與 [依賴分流](vision/DEPENDENCIES.md)，確認系統、接線與左右相機身分 |

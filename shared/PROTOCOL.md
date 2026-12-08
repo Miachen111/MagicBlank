@@ -43,7 +43,7 @@ buttons.json 使用固定矩形區域。命中條件為 `x_min <= x < x_max`、`
 
 ## 設備命令／回報草案 d1｜本機模擬，待 A／B 審查
 
-**待兩人審查；本機模擬執行端與本機 Node-RED 串接流程原型已使用此草案，尚未接入控制台或實體設備。** 既有觸控格式與映射輸出不變；此處的 schema_version=1 是草案訊息版本，不能據此認定正式設備介面已定案。
+**待兩人審查；本機模擬執行端、本機 Node-RED 串接流程與本機 WebSocket 網頁橋接原型已使用此草案，尚未接入真實視覺來源或實體設備。** 既有觸控格式與映射輸出不變；此處的 schema_version=1 是草案訊息版本，不能據此認定正式設備介面已定案。
 
 完整範例：[device-messages.draft.example.json](device-messages.draft.example.json)。外層 `draft_version`、`status`、`cases` 是範例檔說明；未來 MQTT 每次只傳一個 command 或 state 物件。timestamp=0 與錯誤情境均為人工範例，不是可重播即時命令或實測結果。
 

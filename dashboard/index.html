@@ -11,7 +11,7 @@
   <main>
     <header>
       <div><p class="eyebrow">MAGICBLANK / TOUCH THE INVISIBLE</p><h1>離線互動控制台</h1></div>
-      <span class="badge">SIMULATED · 模擬資料</span>
+      <span id="mode-badge" class="badge">SIMULATED · 離線模擬</span>
     </header>
     <p class="intro">用滑鼠移動與按住，練習一次完整的觸控流程。滑鼠以捏合模式代替按壓，不包含深度辨識。</p>
     <div class="layout">
@@ -26,6 +26,7 @@
           <button id="play" disabled>播放共用範例</button>
           <button id="lost" disabled>模擬追蹤遺失</button>
           <button id="connection" disabled>暫停模擬連線</button>
+          <button id="bridge" disabled>連接本機 Node-RED</button>
         </div>
         <p id="message" role="status">正在讀取共用設定…</p>
       </section>
@@ -38,11 +39,11 @@
           <dt>觸控事件</dt><dd id="touch-state">尚未收到按下</dd>
           <dt>模擬設備回報</dt><dd id="report">尚無回報</dd>
         </dl>
-        <div class="device"><span id="led" class="led"></span><div><strong id="led-label">LED 狀態未知</strong><p>僅瀏覽器內的模擬狀態</p></div></div>
-        <p class="caption">未接 MQTT、Node-RED 或 GPIO。未做硬體實測；模擬回報不代表實體 LED 已亮滅。</p>
+        <div class="device"><span id="led" class="led"></span><div><strong id="led-label">LED 狀態未知</strong><p id="led-source">僅瀏覽器內的模擬狀態</p></div></div>
+        <p id="status-caption" class="caption">未接 MQTT、Node-RED 或 GPIO。未做硬體實測；模擬回報不代表實體 LED 已亮滅。</p>
       </aside>
     </div>
-    <section class="panel events"><h2>最近事件</h2><p class="caption">最多保留 12 筆。command／state 是此頁內部模擬記錄，尚非正式設備協定。</p><ol id="log" aria-label="最近事件紀錄"></ol></section>
+    <section class="panel events"><h2>最近事件</h2><p class="caption">最多保留 12 筆。離線模式為瀏覽器內模擬記錄；本機橋接模式使用待審查之設備草案 d1（模擬來源）。</p><ol id="log" aria-label="最近事件紀錄"></ol></section>
     <footer>B 的第一個可操作成果 · 按鈕區域來自 shared/buttons.json</footer>
   </main>
 </body>

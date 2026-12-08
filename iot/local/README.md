@@ -1,6 +1,6 @@
 # Windows 本機 MQTT／Node-RED 練習｜B
 
-本文件包含本機 MQTT 收發、Node-RED 事件觀察、模擬按鈕映射、獨立模擬 LED 執行端，以及把 Node-RED 映射接到模擬執行端的本機串接。尚未接入網頁控制台、正式來源、正式 session 握手或實體設備；未做硬體實測。
+本文件包含本機 MQTT 收發、Node-RED 事件觀察、模擬按鈕映射、獨立模擬 LED 執行端、Node-RED 映射串接，以及透過 Node-RED 內建 WebSocket 橋接本機網頁控制台。尚未接入正式來源、正式 session 握手或實體設備；未做硬體實測。
 
 ## 本機已準備的內容
 
@@ -11,9 +11,42 @@
 - `publish-events.mjs`：讀取共用四筆範例，更新 session、seq、timestamp 後，發送到 `ghosttouch/test/desk-01/touch`；不使用正式設備 touch／command topic。
 - `../mapping.flows.json`／`mapping.mjs`：在觀察流程之外，加入手動開始、固定 session、事件檢查、去重及按鈕映射；只顯示決策，不執行設備。
 - `../device.flows.json`／`command-tracker.mjs`：把映射決策轉成本機模擬 LED 命令，發送到 Broker 並等待對應 `state` 回報，以 `PASS`／`FAIL` 顯示配對或逾時結果。
+- `../dashboard.flows.json`／`dashboard-bridge.mjs`：以 Node-RED 內建 WebSocket（`/ws/magicblank`）雙向橋接本機網頁控制台與模擬 MQTT／LED 執行端，無需額外 npm 套件。
 - `package.json`／`package-lock.json`：鎖定 Node-RED 與 MQTT.js 及解析後的依賴；安裝時停用安裝腳本。
 
 Mosquitto 執行檔、Node-RED 私人執行資料與 npm 套件位於 Git 忽略範圍，不能靠 clone 自動取得。
+
+## 重新開機後快速啟動（本機全鏈路模擬）
+
+以下皆為前景練習程序，未註冊 Windows 服務，重新開機後需重新啟動。若已完成本機環境準備與流程匯入，從**專案根目錄**開 4 個 PowerShell 終端機依序執行並保持開啟（若自行安裝 Mosquitto，終端機 1 的執行檔路徑請改為實際位置）：
+
+### 終端機 1：啟動 MQTT Broker
+
+```powershell
+& '.\data\local-tools\mosquitto-2.1.4\mosquitto.exe' -c '.\iot\local\mosquitto.conf' -v
+```
+
+### 終端機 2：啟動 Node-RED
+
+```powershell
+npm.cmd --prefix iot/local run node-red
+```
+
+### 終端機 3：啟動模擬 LED 執行端（跟隨模擬 session 模式）
+
+```powershell
+npm.cmd --prefix iot/local run mock-device -- --follow-simulated-sessions
+```
+
+看到 `READY: mock LED executor; session=follow-simulated-sessions (local prototype)` 即完成待命。
+
+### 終端機 4：啟動網頁控制台伺服器
+
+```powershell
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+啟動後開啟 <http://127.0.0.1:8000/dashboard/> 並點「連接本機 Node-RED」（首次使用須先在 <http://127.0.0.1:1880/> 匯入並 Deploy `iot/dashboard.flows.json`）。結束練習時，在各終端機按 `Ctrl+C` 停止。**僅為本機模擬環境，未做硬體實測。**
 
 ## 第一次操作：開三個終端機
 
@@ -308,6 +341,36 @@ STATE: ghosttouch/test/desk-01/state
   - `--button servo_preset` 不送命令且記錄 `按鈕停用`；
   - 停止模擬執行端後觸發 2000 ms 逾時 `FAIL`。
 - 臨時 QA 程序與資料夾均已停止並清理；未改動使用者 `127.0.0.1:1880` 既有流程，未代操作瀏覽器匯入／Deploy，未做硬體實測。
+
+## 命令／回報第四小步：以 Node-RED 內建 WebSocket 橋接網頁控制台
+
+本節把 `dashboard/` 網頁控制台透過 Node-RED 內建 WebSocket 節點（`ws://127.0.0.1:1880/ws/magicblank`）接到本機模擬 MQTT／LED 管線。不新增 npm 套件，保留原本離線模式，未接實體設備或 GPIO。
+
+### 準備步驟
+
+1. 先從 <http://127.0.0.1:1880/> Export 備份現有流程到 `data/`。
+2. **重啟 Node-RED**（`Ctrl+C` 後再執行 `npm.cmd --prefix iot/local run node-red`），讓 `settings.cjs` 載入 `dashboard-bridge.mjs` 與 WebSocket loopback Origin 檢查。
+3. 重新整理 <http://127.0.0.1:1880/>，按 `Ctrl+I` 匯入 `iot/dashboard.flows.json` 到「新流程」，出現「B｜網頁控制台橋接」分頁後按 Deploy，等待 MQTT 節點顯示綠色 `connected`。**注意**：使用本分頁時不要同時去點「B｜觸控到模擬設備」的開始鈕，避免兩個分頁同時對同一觸控發送命令。
+4. 確認模擬執行端以跟隨模式待命：
+
+```powershell
+npm.cmd --prefix iot/local run mock-device -- --follow-simulated-sessions
+```
+
+5. 啟動靜態網頁伺服器並開啟 <http://127.0.0.1:8000/dashboard/>：
+
+```powershell
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+6. 在網頁點「連接本機 Node-RED」，即可依 [控制台說明](../../dashboard/README.md) 驗證滑鼠按下 LED 開／關、停用 Servo、播放共用範例、外部 `publish-events` 即時同步，以及停掉執行端後的 2 秒逾時判定。
+
+### 限制與已執行驗證｜2026-12-08
+
+- 僅限本機 loopback：`settings.cjs` 透過 `webSocketNodeVerifyClient` 拒絕非 `http://127.0.0.1`／`http://localhost` 的瀏覽器 `Origin`。
+- 單元測試：`node --test iot/local/dashboard-bridge.test.mjs dashboard/bridge-state.test.mjs` 共 8 項通過（加計既有測試共 36 項全數通過）。
+- 隔離端到端聯調（獨立 loopback 埠 Node-RED `127.0.0.1:1892`、Broker `127.0.0.1:1893`，未改動使用者 `1880` 流程）：5 項全數通過——非 loopback `Origin` 回傳 HTTP 401 拒收、瀏覽器觸控 LED 開／關經 MQTT 到模擬執行端並於前端判定 `PASS`、外部 `publish-events` 即時透過 WebSocket 同步至前端、停止執行端後廣播 2000 ms 逾時 `FAIL` 並維持未知 `null`。
+- 臨時 QA 程序與目錄已清理；尚未代操作瀏覽器畫面驗收，未做硬體實測。
 
 ## 換電腦或乾淨 checkout 時準備
 

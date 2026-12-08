@@ -1,0 +1,4 @@
+{
+  "pan":  {"min_deg": -10, "max_deg": 10, "pulse_at_min_us": 1400, "pulse_at_max_us": 1600},
+  "tilt": {"min_deg": -10, "max_deg": 10, "pulse_at_min_us": 1400, "pulse_at_max_us": 1600}
+}

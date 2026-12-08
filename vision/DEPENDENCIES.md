@@ -28,3 +28,17 @@ Windows 本機已由使用者確認 Python 3.14.6／`C:\Python314\python.exe`。
 
 恢復驗證後記錄 Pi OS／架構／Python、Picamera2、libcamera、rpicam、
 OpenCV、NumPy 實際成功版本。現在不捏造精確版本，也不執行安裝或查版號。
+
+## 2026-12-01 Pi 5 實測環境
+
+本機 Debian 13 arm64、Python 3.13.5，系統提供 Picamera2 0.3.37 與 NumPy 2.2.4。當時系統 Python 沒有 cv2，以下使用專案虛擬環境安裝單一 OpenCV 發行包。模型與環境都留在本機。
+
+```bash
+python -m venv --system-site-packages .venv
+.venv/bin/python -m pip install --only-binary=:all: mediapipe==1.2.3 opencv-contrib-python==5.1.0.95
+mkdir -p models
+curl --fail --location --output models/hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+.venv/bin/python test_pinch.py --pi 0 --model models/hand_landmarker.task --no-window
+```
+
+此台 Pi 的 camera 0 為操作者確認的右眼。終端機會印出狀態轉換與捏合事件，Ctrl+C 結束。模型 SHA-256 為 `fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1`。單眼捏合只做手勢辨識；公制座標需要另外做雙目校正與對應點驗證。

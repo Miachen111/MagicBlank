@@ -70,7 +70,7 @@
 1. 在 Pi 5 安裝並確認 `mosquitto` 服務運作。
 2. 複製 [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example) 至 `/etc/mosquitto/conf.d/magicblank.conf`，複製 [iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) 至 `/etc/mosquitto/acl`。
 3. 依範本註解用 `mosquitto_passwd` 建立四組最小權限帳號：`vision`、`nodered`、`desk01`、`light01`，設權限 `640` 後重啟 `mosquitto`。
-4. 在 Pi 5 的 Node-RED 匯入 [iot/v1.flows.json](../iot/v1.flows.json)，於 Broker 節點填入 `nodered` 帳號密碼後 Deploy。
+4. 在 Pi 5 的 Node-RED 匯入 [iot/v1.flows.json](../iot/v1.flows.json)，點兩下任一 MQTT 節點 → 點「服務端」旁鉛筆圖示 ✏️（編輯 `v1 Broker`）→ 在「連接」分頁確認 IP／埠、在「安全」分頁填入 `nodered` 帳號與密碼 → 依序按 **更新 → 完成 → 部署**（帳密會存於不進 Git 的 `flows_cred.json`）。
 
 ### 步驟 B：Pi 5（`desk-01`）實體 LED（GPIO17／實體 Pin 11）啟用
 > [!IMPORTANT]
@@ -115,10 +115,11 @@
    GHOSTTOUCH_SERVO_DRIVER=simulation \
    node iot/local/v1-light-device.mjs
    ```
-2. 實機量測確認 MG996R 旋轉角度上下限、按壓角度、復位角度、按壓時間（ms）與供電無欠壓後：
-   - 將實測數值記入 [docs/HARDWARE.md](HARDWARE.md) 與 [docs/TESTING.md](TESTING.md)；
-   - 在 `v1-light-executor.mjs` 的 `createHardwareServoDriver` 綁定已於 Pi 4 驗證過的 PWM 驅動；
-   - 最後才將 [shared/buttons.json](../shared/buttons.json) 的 `servo_preset.enabled` 改為 `true`。
+2. 實機量測並與組員確認以下 4 項實測資訊（含先前用組員電腦測試教室電燈開關的紀錄）：
+   - 開關動作屬於單鍵按壓復位，或分「開燈／關燈」雙向角度；
+   - 使用的 PWM 套件／程式、中立角度、按壓角度與停駐時間（ms）；
+   - Pi 4 實際供電方式（獨立電源或 5V Pin 2）與連續按壓時是否出現欠壓（`vcgencmd get_throttled`）或重啟；
+   - 確認安全後將實測數值記入 [docs/HARDWARE.md](HARDWARE.md) 與 [docs/TESTING.md](TESTING.md)，在 `v1-light-executor.mjs` 的 `createHardwareServoDriver` 綁定已驗證過的 PWM 驅動，最後才將 [shared/buttons.json](../shared/buttons.json) 的 `servo_preset.enabled` 改為 `true`。
 
 ---
 
@@ -145,8 +146,8 @@ npm.cmd --prefix iot/local run v1-light-device
 npm.cmd --prefix iot/local run v1-session-check
 ```
 
-### Windows 本機網頁控制台四終端機快速啟動
-詳見 [iot/local/README.md](../iot/local/README.md#重新開機後快速啟動本機全鏈路模擬)。
+### Windows 本機終端機速查與重開機快速啟動
+詳見 [docs/TERMINAL_CHEATSHEET.md](TERMINAL_CHEATSHEET.md)（各終端機用途、Node-RED 重啟方式與情境啟動清單）及 [iot/local/README.md](../iot/local/README.md#重新開機後快速啟動本機全鏈路模擬)。
 
 ---
 

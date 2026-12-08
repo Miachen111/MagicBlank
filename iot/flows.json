@@ -1,0 +1,70 @@
+[
+  {
+    "id": "mb-observe-tab",
+    "type": "tab",
+    "label": "B｜本機模擬事件觀察",
+    "disabled": false,
+    "info": "僅觀察 ghosttouch/test/desk-01/touch。沒有 GPIO、設備命令、事件去重或 session 握手；不能作為正式設備接收端。"
+  },
+  {
+    "id": "mb-observe-mqtt",
+    "type": "mqtt in",
+    "z": "mb-observe-tab",
+    "name": "本機模擬觸控",
+    "topic": "ghosttouch/test/desk-01/touch",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "mb-observe-broker",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 160,
+    "y": 120,
+    "wires": [["mb-observe-json"]]
+  },
+  {
+    "id": "mb-observe-json",
+    "type": "json",
+    "z": "mb-observe-tab",
+    "name": "JSON 文字轉物件",
+    "property": "payload",
+    "action": "obj",
+    "pretty": false,
+    "x": 390,
+    "y": 120,
+    "wires": [["mb-observe-debug"]]
+  },
+  {
+    "id": "mb-observe-debug",
+    "type": "debug",
+    "z": "mb-observe-tab",
+    "name": "模擬事件（展開 payload）",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 660,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "mb-observe-broker",
+    "type": "mqtt-broker",
+    "name": "本機練習 Broker",
+    "broker": "127.0.0.1",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "30",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "closeTopic": "",
+    "willTopic": ""
+  }
+]

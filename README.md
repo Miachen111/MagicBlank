@@ -4,15 +4,15 @@ Touch the Invisible.
 
 MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，將桌面上的固定區域作為虛擬按鈕，再由 IoT 層映射為設備操作。專案內的 GhostTouch 名稱用於既有協定與 MQTT topic。
 
-目前已有視覺測試程式、雙目工具草稿、共用事件協定與離線模擬工具；桌面接觸辨識、網頁控制台與設備整合仍待完成。**未做硬體實測，尚不是可直接部署的完整系統。**
+目前已有視覺測試程式、雙目工具草稿、共用事件協定、離線模擬工具、[離線網頁控制台](dashboard/README.md)與[本機 MQTT／Node-RED 練習環境](iot/local/README.md)；桌面接觸辨識、觸控事件傳輸與設備整合仍待完成。**未做硬體實測，尚不是可直接部署的完整系統。**
 
 ## 專案目錄與文件
 
 | 路徑                                    | 用途                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------ |
 | [vision/](vision/README.md)              | A：影像來源、手部追蹤、雙目配對與校正工具                                |
-| [dashboard/](dashboard/README.md)        | B：控制台規劃與顯示狀態要求                                              |
-| [iot/](iot/README.md)                    | B：事件接收、按鈕映射、Node-RED 與設備回報規劃                           |
+| [dashboard/](dashboard/README.md)        | B：離線三區控制台、滑鼠模擬與狀態顯示                                   |
+| [iot/](iot/README.md)                    | B：離線事件檢查與按鈕映射；Node-RED 與設備回報規劃                       |
 | [shared/PROTOCOL.md](shared/PROTOCOL.md) | 跨模組事件格式、座標、追蹤遺失與重送規則                                 |
 | `tools/`                              | 離線協定檢查、事件模擬與相機／校正輔助程式                               |
 | `test_webcam.py`、`test_pinch.py`   | Windows 單相機食指與捏合測試入口                                         |

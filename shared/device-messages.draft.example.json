@@ -1,0 +1,114 @@
+{
+  "draft_version": 1,
+  "status": "pending_team_review",
+  "cases": [
+    {
+      "name": "led_on_applied",
+      "command": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-on",
+        "device_id": "desk-01",
+        "session_id": "demo-session-on",
+        "trigger_seq": 2,
+        "source": "simulated",
+        "device": "led",
+        "action": "set",
+        "value": true,
+        "timestamp_ms": 0
+      },
+      "state": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-on",
+        "device_id": "desk-01",
+        "session_id": "demo-session-on",
+        "source": "simulated",
+        "result": "applied",
+        "reported_state": {"led": true},
+        "observation": "simulation",
+        "error": null,
+        "timestamp_ms": 0
+      }
+    },
+    {
+      "name": "led_off_applied",
+      "command": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-off",
+        "device_id": "desk-01",
+        "session_id": "demo-session-off",
+        "trigger_seq": 2,
+        "source": "simulated",
+        "device": "led",
+        "action": "set",
+        "value": false,
+        "timestamp_ms": 0
+      },
+      "state": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-off",
+        "device_id": "desk-01",
+        "session_id": "demo-session-off",
+        "source": "simulated",
+        "result": "applied",
+        "reported_state": {"led": false},
+        "observation": "simulation",
+        "error": null,
+        "timestamp_ms": 0
+      }
+    },
+    {
+      "name": "execution_failed",
+      "command": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-failed",
+        "device_id": "desk-01",
+        "session_id": "demo-session-failed",
+        "trigger_seq": 2,
+        "source": "simulated",
+        "device": "led",
+        "action": "set",
+        "value": true,
+        "timestamp_ms": 0
+      },
+      "state": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-failed",
+        "device_id": "desk-01",
+        "session_id": "demo-session-failed",
+        "source": "simulated",
+        "result": "failed",
+        "reported_state": {"led": null},
+        "observation": "simulation",
+        "error": "SIMULATED_FAILURE",
+        "timestamp_ms": 0
+      }
+    },
+    {
+      "name": "session_not_ready",
+      "command": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-rejected",
+        "device_id": "desk-01",
+        "session_id": "demo-session-rejected",
+        "trigger_seq": 2,
+        "source": "simulated",
+        "device": "led",
+        "action": "set",
+        "value": true,
+        "timestamp_ms": 0
+      },
+      "state": {
+        "schema_version": 1,
+        "command_id": "cmd-demo-rejected",
+        "device_id": "desk-01",
+        "session_id": "demo-session-rejected",
+        "source": "simulated",
+        "result": "rejected",
+        "reported_state": {"led": null},
+        "observation": "simulation",
+        "error": "SESSION_NOT_READY",
+        "timestamp_ms": 0
+      }
+    }
+  ]
+}

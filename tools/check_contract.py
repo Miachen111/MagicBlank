@@ -4,6 +4,8 @@ import json
 import math
 from pathlib import Path
 
+from check_device_draft import validate_examples as validate_device_draft_examples
+
 ROOT = Path(__file__).resolve().parents[1]
 EVENTS = {"hover", "touch_down", "touch_up", "tracking_lost"}
 FIELDS = {
@@ -126,7 +128,11 @@ def main():
     validate_buttons(json.loads(
         (ROOT / "shared/buttons.json").read_text(encoding="utf-8")
     ))
+    draft_count = validate_device_draft_examples(json.loads(
+        (ROOT / "shared/device-messages.draft.example.json").read_text(encoding="utf-8")
+    ))
     print(f"PASS: {len(examples)} example events and three button regions")
+    print(f"PASS: {draft_count} device draft cases (examples only; pending team review)")
 
 
 if __name__ == "__main__":

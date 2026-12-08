@@ -109,3 +109,29 @@ applied 時，reported_state.led 必須是確定的模擬布林狀態，且與 c
 執行 `python tools/check_contract.py`，應通過既有觸控／按鈕範例與四種設備草案情境。這只代表範例格式與配對一致，**不代表命令傳輸、執行端、去重、逾時或控制台功能已完成**。
 
 A／B 審查：session／seq 是否能追溯來源、模擬命名是否清楚、重送是否維持相同 ID、未知狀態是否保留 null，以及後續正式 session／過期拒收方案。此草案尚未獲另一位組員確認；正式定案時需同步實作、範例、接收端與文件。
+
+## 正式 Session 握手草案 s1｜跨機防重播，待 A／B 審查
+
+**待兩人審查；為正式 `ghosttouch/v1/<device_id>/*` 路徑提供不依賴跨機時鐘同步的三步握手與來源閘門。** 範例見 [session-handshake.draft.example.json](session-handshake.draft.example.json)。所有握手與事件訊息均使用 **QoS 1、`retain=false`**。
+
+### 為什麼需要三步握手（`hello → ready → ack`）
+
+- 視覺端（筆電）與 IoT 端（Raspberry Pi）不保證系統時鐘同步，不能只靠兩端 `timestamp_ms` 相減判斷新鮮度。
+- 單靠 `session_id` 與 `seq` 無法阻止重連或 Pi 重啟後的舊連線重播。
+- 由接收端產生一次性的 `handshake_nonce`，並在接收端自身的單調時鐘（`5000 ms` 視窗）內驗收 `ack`，可確認發送端此刻確實與本次存活中的接收端連線，舊連線重播無法猜中新的 nonce。
+
+### 握手 Topic 與流程
+
+| 步驟 | Topic | 方向 | 必要欄位 |
+| --- | --- | --- | --- |
+| 1 `hello` | `ghosttouch/v1/<device_id>/session/hello` | 視覺／發送端 → IoT 接收端 | `schema_version=1`, `device_id`, `session_id`, `source`, `mode`, `timestamp_ms` |
+| 2 `ready` | `ghosttouch/v1/<device_id>/session/ready` | IoT 接收端 → 發送端 | `schema_version=1`, `device_id`, `session_id`, `source`, `handshake_nonce`, `expires_in_ms`（1000～30000，預設 5000）, `timestamp_ms` |
+| 3 `ack` | `ghosttouch/v1/<device_id>/session/ack` | 視覺／發送端 → IoT 接收端 | `schema_version=1`, `device_id`, `session_id`, `source`, `handshake_nonce`, `timestamp_ms` |
+
+### 接收端與執行端安全規則
+
+1. **未完成握手前不啟用**：收到 `hello` 僅建立待確認握手（pending handshake），**不中斷目前使用中的 session**；必須在接收端單調時鐘 `expires_in_ms` 內收到匹配的 `ack` 才啟用新 session，並將先前的 `session_id` 列入已退役集合（不可再次啟用或重播）。
+2. **首次釋放／追蹤要求**：新 session 啟用後，必須先收到 `hover`（或 `touch_up`）建立追蹤，不可由第一筆直接 `touch_down` 觸發設備；同一按壓週期仍只觸發一次，遺失追蹤需重新建立追蹤。
+3. **斷線即撤銷**：接收端 MQTT 斷線時立即清除待確認握手、現行 session、按壓狀態與待回報命令；重連後必須重新完成三步握手。
+4. **模擬來源預設拒收**：正式接收端與硬體執行端預設 `allowSimulated=false`，拒絕任何 `source=simulated` 的握手、觸控與命令（錯誤碼 `SIMULATED_NOT_ALLOWED`）；只有在測試環境顯式設定 `GHOSTTOUCH_ALLOW_SIMULATED=true` 時才接受模擬來源，且硬體驅動層未設定實體腳位前不得宣稱 `observation=hardware`。
+5. **命令與回報相容**：正式 v1 的 `ghosttouch/v1/<device_id>/command` 與 `state` 沿用 d1 的欄位結構；真實視覺觸發時 `source="vision"`，軟體模擬執行端仍回報 `observation="simulation"`（待 Pi 實體 LED 實測後另行定義並驗證硬體回報欄位）。

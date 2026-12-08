@@ -9,7 +9,10 @@
     "mqtt-check": "node mqtt-check.mjs",
     "publish-events": "node publish-events.mjs",
     "mock-device": "node mock-device.mjs",
-    "mock-device-check": "node mock-device-check.mjs"
+    "mock-device-check": "node mock-device-check.mjs",
+    "v1-device": "node v1-device.mjs",
+    "v1-light-device": "node v1-light-device.mjs",
+    "v1-session-check": "node v1-session-check.mjs"
   },
   "dependencies": {
     "mqtt": "5.17.0",

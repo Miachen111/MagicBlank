@@ -12,6 +12,7 @@
 - `../mapping.flows.json`／`mapping.mjs`：在觀察流程之外，加入手動開始、固定 session、事件檢查、去重及按鈕映射；只顯示決策，不執行設備。
 - `../device.flows.json`／`command-tracker.mjs`：把映射決策轉成本機模擬 LED 命令，發送到 Broker 並等待對應 `state` 回報，以 `PASS`／`FAIL` 顯示配對或逾時結果。
 - `../dashboard.flows.json`／`dashboard-bridge.mjs`：以 Node-RED 內建 WebSocket（`/ws/magicblank`）雙向橋接本機網頁控制台與模擬 MQTT／LED 執行端，無需額外 npm 套件。
+- `../v1.flows.json`／`v1-session.mjs`／`v1-executor.mjs`／`v1-device.mjs`／`v1-session-check.mjs`：正式 `ghosttouch/v1/<device_id>/*` 三步 Session 握手（`hello → ready(nonce) → ack`）、預設拒絕 `simulated` 閘門、軟體模擬驅動邊界與 7 項自動驗收。
 - `package.json`／`package-lock.json`：鎖定 Node-RED 與 MQTT.js 及解析後的依賴；安裝時停用安裝腳本。
 
 Mosquitto 執行檔、Node-RED 私人執行資料與 npm 套件位於 Git 忽略範圍，不能靠 clone 自動取得。
@@ -371,6 +372,47 @@ python -m http.server 8000 --bind 127.0.0.1
 - 單元測試：`node --test iot/local/dashboard-bridge.test.mjs dashboard/bridge-state.test.mjs` 共 8 項通過（加計既有測試共 36 項全數通過）。
 - 隔離端到端聯調（獨立 loopback 埠 Node-RED `127.0.0.1:1892`、Broker `127.0.0.1:1893`，未改動使用者 `1880` 流程）：5 項全數通過——非 loopback `Origin` 回傳 HTTP 401 拒收、瀏覽器觸控 LED 開／關經 MQTT 到模擬執行端並於前端判定 `PASS`、外部 `publish-events` 即時透過 WebSocket 同步至前端、停止執行端後廣播 2000 ms 逾時 `FAIL` 並維持未知 `null`。
 - 臨時 QA 程序與目錄已清理；尚未代操作瀏覽器畫面驗收，未做硬體實測。
+
+## 正式 v1 準備：三步 Session 握手與 Node-RED 節點
+
+本節先行完成正式路徑（`ghosttouch/v1/<device_id>/*`）的軟體邏輯與 Node-RED 節點，方便在硬體尚未拿到手時先在本機驗證跨機防重播與來源安全閘門。目前使用軟體模擬驅動（`GHOSTTOUCH_LED_DRIVER=simulation`），待取得 Raspberry Pi 並確認實際腳位／接線後再替換為實體 GPIO 驅動；**未做硬體實測**。
+
+### 匯入與本機驗證步驟
+
+1. 先從 <http://127.0.0.1:1880/> Export 備份現有流程到 `data/`。
+2. **重啟 Node-RED**（`Ctrl+C` 後重新執行 `npm.cmd --prefix iot/local run node-red`），讓新版 `settings.cjs` 載入 `v1-session.mjs`。Broker 保持開啟。
+3. 重整 <http://127.0.0.1:1880/>，按 `Ctrl+I` 匯入 `iot/v1.flows.json` 到「新流程」，出現 **「B｜正式 v1 Session 握手與映射」** 後按 Deploy，確認 4 個 `mqtt in` 節點顯示綠色 `connected`。此分頁訂閱 `ghosttouch/v1/desk-01/*`，不會干擾先前的 `ghosttouch/test/desk-01/*` 練習分頁。
+4. 在新終端機啟動 v1 執行端（預設 `allowSimulated=false`、`driver=simulation`）：
+
+```powershell
+npm.cmd --prefix iot/local run v1-device
+```
+
+看到 `READY: v1 LED executor; driver=simulation; allowSimulated=false` 即完成待命。
+
+5. 在另一個終端機執行 7 項自動驗收：
+
+```powershell
+npm.cmd --prefix iot/local run v1-session-check
+```
+
+預期最後一行顯示：
+
+```text
+PASS: 7/7 v1 session handshake checks. 軟體模擬驗證通過，未做硬體實測。
+```
+
+### 取得硬體後再補齊的項目（不預猜規格）
+
+- **Raspberry Pi 環境**：型號、RAM、OS 版本、Python／Node.js 版本，以及 Broker 的跨機認證／ACL 設定（請補入 `docs/HARDWARE.md`）。
+- **LED 實體接線**：使用的 GPIO 腳位編號（BCM 編號）、限流電阻規格、高／低電位有效，以及實測驗證過的 Pi GPIO 套件；確認後再以 `GHOSTTOUCH_LED_DRIVER=gpio` 實作硬體驅動並回報實測狀態。
+- **Servo（若後續啟用）**：型號、供電電壓／電流（外部獨立供電並共地，不由 GPIO 供電）、位置型或連續旋轉型與安全角度範圍。
+
+### 已執行驗證｜2026-12-08
+
+- 契約與 Python 測試：`python tools/check_contract.py` 通過（含 2 組 s1 握手草案範例）；`test_device_draft.py` 與 `test_session_draft.py` 共 10 項通過。
+- JS 單元測試：`v1-session.test.mjs` 3 項通過（全部 IoT／控制台測試共 39 項通過）。
+- 隔離端到端聯調（獨立 loopback 埠 Node-RED `127.0.0.1:1894`、Broker `127.0.0.1:1895`，未改動使用者 `1880` 流程）：`GHOSTTOUCH_LED_DRIVER=gpio` 明確拒絕猜測腳位並報錯退出；`v1-session-check` 7/7 全部通過；臨時 QA 程序已清理。未做硬體實測。
 
 ## 換電腦或乾淨 checkout 時準備
 

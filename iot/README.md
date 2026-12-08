@@ -10,4 +10,4 @@ Node-RED 流程匯出為 flows.json 再納入 Git，排除 flows_cred.json、密
 
 LED 可先實作明確的 on／off 指令，降低重送造成 toggle 反轉的問題。Servo 動作範圍、電源及位置／連續旋轉型須確認後才能實作。
 
-本機 LED 命令／回報已整理為 [設備介面草案](../shared/PROTOCOL.md) 與 [人工範例](../shared/device-messages.draft.example.json)，待 A／B 審查。`local/mock-device.mjs` 是只有記憶體 LED 的模擬執行端，`mock-device-check.mjs` 提供五項自動 MQTT 驗收；`device.flows.json`／`local/command-tracker.mjs` 已串接本機 Node-RED 映射到模擬執行端，`dashboard.flows.json`／`local/dashboard-bridge.mjs` 另提供內建 WebSocket 橋接供 [網頁控制台](../dashboard/README.md) 連接（皆須搭配 `--follow-simulated-sessions`）。尚未實作正式 session 握手或真實硬體控制；操作步驟見 [本機練習說明](local/README.md)。
+本機 LED 命令／回報已整理為 [設備介面草案](../shared/PROTOCOL.md) 與 [人工範例](../shared/device-messages.draft.example.json)，正式三步 Session 握手整理為 [握手草案範例](../shared/session-handshake.draft.example.json)（B 已採用，待 A 確認對齊）。`local/mock-device.mjs`、`device.flows.json` 與 `dashboard.flows.json` 負責本機 `ghosttouch/test/*` 模擬串接與網頁 WebSocket 橋接；`v1.flows.json`、`local/v1-session.mjs`、`local/v1-device.mjs`（Pi 5 `desk-01` LED 含 `gpiod` 轉接層）、`local/v1-light-device.mjs`（Pi 4 `light-01` MG996R 骨架）與 `pi/` 跨機 Mosquitto 範本已備妥正式 `ghosttouch/v1/*` 雙機路徑。操作與交接步驟見 [本機練習說明](local/README.md) 與 [交接手冊](../docs/HANDOVER.md)。

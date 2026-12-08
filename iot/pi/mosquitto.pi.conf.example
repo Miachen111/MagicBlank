@@ -1,0 +1,22 @@
+# Raspberry Pi 5 (desk-01) 跨機 Mosquitto 設定範本
+# 切勿把真實密碼檔提交到 Git！請在 Pi 5 本機建立 /etc/mosquitto/passwd 與 /etc/mosquitto/acl。
+#
+# 在 Pi 5 上啟用參考步驟：
+#   1. sudo cp mosquitto.pi.conf.example /etc/mosquitto/conf.d/magicblank.conf
+#   2. sudo cp mosquitto.acl.example /etc/mosquitto/acl
+#   3. sudo mosquitto_passwd -c /etc/mosquitto/passwd vision
+#      sudo mosquitto_passwd /etc/mosquitto/passwd nodered
+#      sudo mosquitto_passwd /etc/mosquitto/passwd desk01
+#      sudo mosquitto_passwd /etc/mosquitto/passwd light01
+#   4. sudo chown mosquitto:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
+#      sudo chmod 640 /etc/mosquitto/passwd /etc/mosquitto/acl
+#   5. sudo systemctl restart mosquitto
+
+listener 1883 0.0.0.0
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+acl_file /etc/mosquitto/acl
+
+# 不保留離線舊觸控或舊動作命令，避免重啟重播
+persistence false
+max_inflight_messages 20

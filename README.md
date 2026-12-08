@@ -18,6 +18,7 @@ MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，
 | `test_webcam.py`、`test_pinch.py`   | Windows 單相機食指與捏合測試入口                                         |
 | [docs/PLAN.md](docs/PLAN.md)             | 三週計畫、決策點與完成條件                                               |
 | [docs/DECISIONS.md](docs/DECISIONS.md)   | 技術決策紀錄；D001 保留早期筆電視覺預設，Pi 路徑的後續資訊見視覺模組文件 |
+| [docs/HANDOVER.md](docs/HANDOVER.md)     | A／B 對接、雙 Pi 部署與實機上線交接手冊                                  |
 | [docs/TESTING.md](docs/TESTING.md)       | 硬體測試與量測紀錄模板                                                   |
 | `data/`、`models/`                  | 本機影像、校正資料與模型；不提交 Git                                     |
 

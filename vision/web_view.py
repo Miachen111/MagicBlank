@@ -7,10 +7,22 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import deque
 import json
+from pathlib import Path
 import threading
+from urllib.parse import urlsplit
 
 import cv2
+
+DASHBOARD_DIR = Path(__file__).resolve().parents[1] / "dashboard"
+# 只開放展示頁本身的檔案，不提供任意路徑存取。
+STATIC = {
+    "/demo": ("demo.html", "text/html; charset=utf-8"),
+    "/demo.css": ("demo.css", "text/css; charset=utf-8"),
+    "/demo.mjs": ("demo.mjs", "text/javascript; charset=utf-8"),
+    "/demo-logic.mjs": ("demo-logic.mjs", "text/javascript; charset=utf-8"),
+}
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><title>MagicBlank 視覺預覽</title>
@@ -20,7 +32,7 @@ header{padding:8px 14px;display:flex;gap:18px;align-items:baseline}
 #event{font-size:1.4em;font-weight:bold}
 img{display:block;max-width:100%;margin:0 auto}
 </style></head><body>
-<header><span>MagicBlank 視覺預覽（雙目，未接 IoT）</span><span id="event">連線中…</span><span id="info"></span></header>
+<header><span>MagicBlank 視覺預覽（雙目，未接 IoT）</span><a href="/demo" style="color:#6ee7cf">展示頁 →</a><span id="event">連線中…</span><span id="info"></span></header>
 <img src="/stream.mjpg" alt="stereo view">
 <p style="padding:4px 14px;color:#aaa;line-height:1.6">
 NEED_RELEASE 請先抬手（啟動或遺失後）｜HOVER 懸空、可以按｜CANDIDATE 碰到了、確認中（0.1 秒）｜
@@ -50,6 +62,8 @@ class FrameHub:
         self._jpeg: bytes | None = None
         self._version = 0
         self._state = {"state": "starting", "height_px": None, "last_event": None}
+        self._frames = deque(maxlen=64)  # (序號, JSON)；給 /events 推送逐幀狀態
+        self._frame_id = 0
         self.closed = False
 
     def publish(self, image, state: dict):
@@ -60,7 +74,15 @@ class FrameHub:
             if state.get("event"):
                 self._state["last_event"] = {"event": state["event"], "zone": state.get("zone")}
             self._state.update(state=state.get("state"), height_px=state.get("height_px"))
+            self._frame_id += 1
+            self._frames.append((self._frame_id, json.dumps(dict(state, id=self._frame_id), allow_nan=False)))
             self._condition.notify_all()
+
+    def wait_states(self, after_id: int, timeout: float = 5.0):
+        """回傳 after_id 之後的逐幀狀態；落後太多時從仍保留的最舊一筆開始。"""
+        with self._condition:
+            self._condition.wait_for(lambda: self.closed or self._frame_id > after_id, timeout)
+            return [item for item in self._frames if item[0] > after_id]
 
     def wait_frame(self, after_version: int, timeout: float = 5.0):
         with self._condition:
@@ -91,11 +113,37 @@ def make_handler(hub: FrameHub):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path == "/":
+            path = urlsplit(self.path).path  # 忽略 ?t= 之類的查詢字串（影像重連用）
+            if path == "/":
                 self._send(PAGE.encode(), "text/html; charset=utf-8")
-            elif self.path == "/state.json":
+            elif path == "/state.json":
                 self._send(hub.state_json(), "application/json")
-            elif self.path == "/stream.mjpg":
+            elif path in STATIC:
+                name, content_type = STATIC[path]
+                try:
+                    body = (DASHBOARD_DIR / name).read_bytes()
+                except OSError:
+                    self.send_error(404)
+                    return
+                self._send(body, content_type)
+            elif path == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                last = 0
+                try:
+                    while not hub.closed:
+                        items = hub.wait_states(last)
+                        if not items:
+                            self.wfile.write(b": keepalive\n\n")
+                        for frame_id, payload in items:
+                            self.wfile.write(f"id: {frame_id}\ndata: {payload}\n\n".encode())
+                            last = frame_id
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            elif path == "/stream.mjpg":
                 self.send_response(200)
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
                 self.send_header("Cache-Control", "no-store")

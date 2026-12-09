@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MagicBlank｜無形觸控桌面</title>
+  <link rel="stylesheet" href="demo.css">
+  <script type="module" src="demo.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <p class="eyebrow">MAGICBLANK / TOUCH THE INVISIBLE</p>
+        <h1>無形觸控桌面</h1>
+      </div>
+      <div class="pills" aria-label="系統狀態">
+        <span class="pill" id="pill-camera"><i></i>相機</span>
+        <span class="pill" id="pill-mqtt"><i></i>MQTT</span>
+        <span class="pill mode">真實視覺 · 雙目</span>
+      </div>
+    </header>
+
+    <div class="stage">
+      <section class="panel camera" aria-labelledby="camera-title">
+        <div class="heading">
+          <h2 id="camera-title">雙目即時畫面</h2>
+          <span class="muted">兩眼都看到指尖、而且碰到桌面才算按下</span>
+        </div>
+        <div class="frame">
+          <img id="stream" src="/stream.mjpg" alt="左右鏡頭即時畫面與高度曲線">
+          <div id="no-signal" class="no-signal" hidden>等待相機畫面…</div>
+        </div>
+        <div class="readout">
+          <div id="state-chip" class="state-chip">連線中</div>
+          <div class="meter" aria-label="指尖高出桌面">
+            <div class="meter-labels"><span>高出桌面</span><strong id="height-value">—</strong></div>
+            <div class="meter-track">
+              <div id="meter-fill" class="meter-fill"></div>
+              <span id="tick-enter" class="tick enter" title="按下門檻"></span>
+              <span id="tick-exit" class="tick exit" title="放開門檻"></span>
+            </div>
+            <p class="muted small">雙目視差像素，碰桌約 0；左眼單看無法分辨抬手與移遠</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="functions">
+        <article class="panel fn light" id="card-light" aria-live="polite">
+          <div class="fn-head"><span class="key" id="key-light">左鍵</span><span class="tag" id="tag-light">預設</span></div>
+          <div class="fn-body">
+            <svg class="icon bulb" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5a14 14 0 0 0-8.4 25.2c1.6 1.2 2.4 2.7 2.4 4.3V36h12v-1.5c0-1.6.8-3.1 2.4-4.3A14 14 0 0 0 24 5Z"/><path class="base" d="M18 39h12v2.5a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3Z"/></svg>
+            <div>
+              <h3>教室電燈</h3>
+              <p class="fn-state" id="light-state">關</p>
+            </div>
+          </div>
+          <p class="fn-hint">每按一下切換開／關</p>
+          <p class="fn-note">畫面模擬：尚未連接 Pi 4 電燈開關</p>
+        </article>
+
+        <article class="panel fn music" id="card-music" aria-live="polite">
+          <div class="fn-head"><span class="key" id="key-music">右鍵</span><span class="tag" id="tag-music">預設</span></div>
+          <div class="fn-body">
+            <div class="ring" id="ring" style="--p:0">
+              <svg class="icon note" viewBox="0 0 48 48" aria-hidden="true"><path d="M34 6v24.5a6.5 6.5 0 1 1-3-5.5V13.6L19 16.4v18.1a6.5 6.5 0 1 1-3-5.5V12Z"/></svg>
+            </div>
+            <div class="track">
+              <h3>音樂</h3>
+              <p class="fn-state" id="music-state">尚未載入</p>
+              <p class="track-name" id="track-name">選擇本機 mp3 後即可播放</p>
+            </div>
+          </div>
+          <p class="fn-hint">短按 播放／暫停 · 長按 <span id="long-s">3</span> 秒 下一首</p>
+          <label class="file-btn">載入音樂<input id="music-files" type="file" accept="audio/*" multiple></label>
+        </article>
+      </div>
+    </div>
+
+    <div class="lower">
+      <section class="panel settings" aria-labelledby="settings-title">
+        <div class="heading"><h2 id="settings-title">按鍵功能設定</h2><button type="button" class="reset" id="reset-buttons">恢復預設</button></div>
+        <div class="setting-row">
+          <span class="key">左鍵</span>
+          <select id="choice-left" aria-label="左鍵功能"></select>
+        </div>
+        <div class="setting-row">
+          <span class="key">右鍵</span>
+          <select id="choice-right" aria-label="右鍵功能"></select>
+        </div>
+        <p class="muted small">選單變更立即生效，記在這台瀏覽器。按鍵位置由視覺端校正決定；功能對應屬網頁與 IoT 層，視覺端不需修改。</p>
+      </section>
+
+      <section class="panel log-panel" aria-labelledby="log-title">
+        <div class="heading"><h2 id="log-title">最近事件</h2><span class="muted small">保留 8 筆</span></div>
+        <ol id="log"></ol>
+      </section>
+    </div>
+
+    <footer>MagicBlank · 雙目視差判斷碰桌 · 事件格式依 shared/PROTOCOL.md 觸控 v2</footer>
+  </main>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

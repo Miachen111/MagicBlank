@@ -237,8 +237,13 @@ def main():
                     view = np.zeros((VIEW_H, VIEW_W * 2, 3), np.uint8)
                     cv2.putText(view, "No current stereo pair", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
                 if hub is not None:
-                    hub.publish(view, dict(event=step.event, zone=step.zone, state=step.state,
-                                           height_px=info["height_px"]))
+                    hub.publish(view, dict(
+                        session_id=session_id, seq=seq, event=step.event, zone=step.zone,
+                        pointer_zone=pointer_zone, press_id=step.press_id, state=step.state,
+                        valid=step.valid, height_px=info["height_px"],
+                        x=None if tips[0] is None else tips[0][0] / SIZE[0],
+                        y=None if tips[0] is None else tips[0][1] / SIZE[1],
+                        enter_px=config.enter_px, exit_px=config.exit_px))
                 else:
                     cv2.imshow("MagicBlank vision buttons", view)
                     if cv2.waitKey(1) & 255 in (27, ord("q")):

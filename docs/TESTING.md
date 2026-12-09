@@ -76,6 +76,18 @@
 - 離桌後按右鍵、再按左鍵：各一次正確 touch_down，按住 1.17、1.97 秒。
 - 本輪觀察到的單次點按最長 1.97 秒（上一輪 1.85 秒）。
 
+## 2026-12-10｜Pi 5 Broker 與視覺端握手（無相機、無設備）
+
+- Pi 5 以 apt 安裝 mosquitto 2.0.21、mosquitto-clients、python3-paho-mqtt 2.1.0、nodejs 20.19.2、npm 9.2.0；依 `iot/pi/` 範本套用設定與 ACL，四個帳號（vision、nodered、desk01、light01）。密碼為操作者自訂的簡易密碼，不記錄於 Git；只適合在隔離網路（如自己的熱點）展示，共用網路上應改用強密碼。 Node-RED 尚未安裝。
+- 驗證：匿名與錯誤密碼連線被拒；vision 帳號發布到 `desk-01/command` 時，以 desk01 訂閱收不到（ACL 生效）。
+- 以 `vision.mqtt_publisher` 送合成按壓序列，`tools/mock_vision_receiver.py`（nodered 帳號）回應握手：hello → ready → ack 完成，touch_down left／touch_up left／touch_down right／tracking_lost（press_id 2）皆通過 v2 驗證。未接相機、Node-RED 或任何設備，未測重連與跨機。
+
+## 2026-12-10｜相機即時按壓經 MQTT 送出與 Broker 重啟
+
+- `vision.button_preview --web 8081 --mqtt` 連本機 Broker（vision 帳號），`tools/mock_vision_receiver.py` 以 nodered 帳號回應握手。紀錄 `data/live-1210-0129.jsonl`：握手完成後送出 9 次 touch_down（left 6、right 3），每次都有對應同 press_id 的 touch_up（7 次）或 tracking_lost（2 次），另有 2 次未按壓時的 tracking_lost（press_id null）。接收端畫面由操作者觀看，log 未保存。
+- 紀錄 `data/live-1210-0139.jsonl`：執行中 `sudo systemctl restart mosquitto`，視覺端記錄 disconnected → 新 session_id 的 handshaking → active。該段鏡頭前沒有手（284 幀皆 fingertip_lost），未送觸控事件；按住時斷線的情境尚未實測。
+- 未接 Node-RED、Pi 4 或任何設備。
+
 ## 單次測試模板
 
 - 日期／操作者／commit：

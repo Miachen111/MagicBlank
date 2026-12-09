@@ -53,6 +53,11 @@ for (const zone of ['left', 'right']) {
 $('reset-buttons').addEventListener('click', () => applyChoice({ ...DEFAULT_CHOICE }, true));
 applyChoice(choice, false);
 
+// ---- 影像串流：伺服器晚啟動或重啟時，<img> 不會自己重連，這裡每 2 秒重試 ----
+$('stream').addEventListener('error', () => {
+  setTimeout(() => { $('stream').src = `/stream.mjpg?t=${Date.now()}`; }, 2000);
+});
+
 // ---- 事件串流 ----
 const source = new EventSource('/events');
 source.onmessage = message => {

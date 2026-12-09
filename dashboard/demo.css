@@ -31,6 +31,7 @@ p { margin: 0; line-height: 1.6; }
 .stage { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
 .frame { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid #33485c; background: #05090e; aspect-ratio: 1148 / 741; }
 .frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+[hidden] { display: none !important; } /* 讓 hidden 屬性勝過下方的 display 設定 */
 .no-signal { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: #05090ee6; }
 
 .readout { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; margin-top: 16px; }

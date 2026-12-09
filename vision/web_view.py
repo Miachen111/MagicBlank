@@ -11,6 +11,7 @@ from collections import deque
 import json
 from pathlib import Path
 import threading
+from urllib.parse import urlsplit
 
 import cv2
 
@@ -112,19 +113,20 @@ def make_handler(hub: FrameHub):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path == "/":
+            path = urlsplit(self.path).path  # 忽略 ?t= 之類的查詢字串（影像重連用）
+            if path == "/":
                 self._send(PAGE.encode(), "text/html; charset=utf-8")
-            elif self.path == "/state.json":
+            elif path == "/state.json":
                 self._send(hub.state_json(), "application/json")
-            elif self.path in STATIC:
-                name, content_type = STATIC[self.path]
+            elif path in STATIC:
+                name, content_type = STATIC[path]
                 try:
                     body = (DASHBOARD_DIR / name).read_bytes()
                 except OSError:
                     self.send_error(404)
                     return
                 self._send(body, content_type)
-            elif self.path == "/events":
+            elif path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
@@ -141,7 +143,7 @@ def make_handler(hub: FrameHub):
                         self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-            elif self.path == "/stream.mjpg":
+            elif path == "/stream.mjpg":
                 self.send_response(200)
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
                 self.send_header("Cache-Control", "no-store")

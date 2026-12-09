@@ -51,7 +51,7 @@ MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`（topic 路徑沿用，不
 
 | action | 行為（IoT 層） |
 | --- | --- |
-| light_toggle | 每次 touch_down 切換燈；IoT 自行保存目前狀態，送出明確的 set 開／關命令 |
+| light_toggle | 每次 touch_down 送一次「按壓開關」命令給 light-01（MG996R 壓下再回中立）；教室電燈開關為按一下切換，IoT 不需保存燈的狀態。若改接需要開／關兩個位置的開關，才需保存狀態並送明確的開／關命令 |
 | music_control | 按住達 `long_press_ms` 立即切下一首；未達即放開，於 touch_up 切換播放／暫停；已切歌的同一次按壓放開時不再切換；tracking_lost 不動作 |
 
 `long_press_ms` 預設 3000，依據：兩輪實測單次點按最長 1.97 秒（docs/TESTING.md）。這是設定值，不寫死在程式。
@@ -90,7 +90,7 @@ MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`（topic 路徑沿用，不
 | value | JSON 布林值 | true=開，false=關；不能寫成字串或數字 |
 | timestamp_ms | 非負整數 | 命令紀錄時間，不代表已執行或已驗證新鮮度 |
 
-v1 時期映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。觸控 v2 的 light_toggle 由 IoT 依保存狀態決定送 true 或 false，命令格式不變。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
+v1 時期映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。觸控 v2 的 light_toggle 對應 light-01 的按壓命令，格式由 B 依 light-01 執行端定義。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
 
 ### 回報 state：執行端處理後的結果
 

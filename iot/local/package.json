@@ -1,0 +1,21 @@
+{
+  "name": "magicblank-local-iot-practice",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows 本機 MQTT 與 Node-RED 傳輸練習，沒有設備控制功能",
+  "engines": { "node": ">=22.9.0" },
+  "scripts": {
+    "node-red": "node node_modules/node-red/red.js --settings settings.cjs --userDir ../../data/node-red-local",
+    "mqtt-check": "node mqtt-check.mjs",
+    "publish-events": "node publish-events.mjs",
+    "mock-device": "node mock-device.mjs",
+    "mock-device-check": "node mock-device-check.mjs",
+    "v1-device": "node v1-device.mjs",
+    "v1-light-device": "node v1-light-device.mjs",
+    "v1-session-check": "node v1-session-check.mjs"
+  },
+  "dependencies": {
+    "mqtt": "5.17.0",
+    "node-red": "5.0.10"
+  }
+}

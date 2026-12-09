@@ -1,0 +1,94 @@
+[
+  {
+    "id": "mb-device-tab", "type": "tab", "label": "B｜觸控到模擬設備",
+    "disabled": false,
+    "info": "本機模擬專用。需重新啟動專案 Node-RED，並以 --follow-simulated-sessions 啟動模擬設備。每輪先點開始，再執行 publish-events。沒有 GPIO。結果直接看 PASS／FAIL。"
+  },
+  {
+    "id": "mb-device-mqtt", "type": "mqtt in", "z": "mb-device-tab",
+    "name": "本機模擬觸控", "topic": "ghosttouch/test/desk-01/touch",
+    "qos": "1", "datatype": "utf8", "broker": "mb-device-broker", "inputs": 0,
+    "x": 140, "y": 100, "wires": [["mb-device-json"]]
+  },
+  {
+    "id": "mb-device-json", "type": "json", "z": "mb-device-tab",
+    "name": "觸控轉物件", "property": "payload", "action": "obj", "pretty": false,
+    "x": 330, "y": 100, "wires": [["mb-device-mapping"]]
+  },
+  {
+    "id": "mb-device-start", "type": "inject", "z": "mb-device-tab",
+    "name": "開始接收模擬（每輪先點）",
+    "props": [{"p": "resetSimulation", "v": "true", "vt": "bool"}],
+    "repeat": "", "crontab": "", "once": false, "onceDelay": 0.1,
+    "x": 340, "y": 180, "wires": [["mb-device-mapping", "mb-device-tracker"]]
+  },
+  {
+    "id": "mb-device-input-status", "type": "status", "z": "mb-device-tab",
+    "name": "觸控斷線取消按壓", "scope": ["mb-device-mqtt"],
+    "x": 340, "y": 260, "wires": [["mb-device-mapping"]]
+  },
+  {
+    "id": "mb-device-mapping", "type": "function", "z": "mb-device-tab",
+    "name": "驗證、去重與按鈕映射",
+    "func": "const mapping = context.get('mapping');\nif (!mapping) { node.error('映射模組未就緒，請重新啟動專案 Node-RED', msg); return null; }\nconst result = msg.resetSimulation === true ? mapping.reset()\n    : msg.status ? mapping.connectionChanged(msg.status)\n    : mapping.receive(msg.payload, { topic: msg.topic, retain: msg.retain === true });\nnode.status(result.status);\nreturn [result.action ? { payload: result.action } : null, { payload: result.diagnostic }];",
+    "outputs": 2, "timeout": 0, "noerr": 0,
+    "initialize": "const pending = global.get('magicblankMapping');\nif (!pending) throw new Error('請停止並重新啟動專案 Node-RED，載入新版 settings.cjs');\nreturn pending.then(api => { context.set('mapping', api.create()); });",
+    "finalize": "context.set('mapping', undefined);", "libs": [],
+    "x": 590, "y": 100, "wires": [["mb-device-tracker"], ["mb-device-details"]]
+  },
+  {
+    "id": "mb-device-details", "type": "debug", "z": "mb-device-tab",
+    "name": "詳細接收紀錄（預設關閉）", "active": false, "tosidebar": true,
+    "console": false, "tostatus": false, "complete": "payload", "targetType": "msg",
+    "x": 870, "y": 60, "wires": []
+  },
+  {
+    "id": "mb-device-tracker", "type": "function", "z": "mb-device-tab",
+    "name": "命令與回報配對（2秒逾時）",
+    "func": "const tracker = context.get('tracker');\nif (!tracker) { node.error('請重新啟動專案 Node-RED 載入命令模組', msg); return null; }\nconst result = msg.resetSimulation === true ? tracker.reset()\n    : msg.status ? tracker.connectionChanged(msg.status.fill === 'green')\n    : msg.topic === 'ghosttouch/test/desk-01/state' ? tracker.receive(msg.payload, { retain: msg.retain === true })\n    : tracker.submit(msg.payload);\nif (!result) return null;\nnode.status({ fill: result.verdict === 'PASS' ? 'green' : result.verdict === 'FAIL' ? 'red' : 'blue', shape: 'ring', text: result.message });\nreturn [result.command ? { payload: result.command } : null, { payload: result.message }];",
+    "outputs": 2, "timeout": 0, "noerr": 0,
+    "initialize": "const pending = global.get('magicblankMapping');\nif (!pending) throw new Error('請重新啟動專案 Node-RED，載入新版 settings.cjs');\nreturn pending.then(api => {\n    if (typeof api.createTracker !== 'function') throw new Error('請重新啟動專案 Node-RED，載入新版命令模組');\n    const tracker = api.createTracker();\n    context.set('tracker', tracker);\n    context.set('timer', setInterval(() => {\n        const result = tracker.sweep();\n        if (result) {\n            node.status({ fill: 'red', shape: 'ring', text: result.message });\n            node.send([null, { payload: result.message }]);\n        }\n    }, 250));\n});",
+    "finalize": "clearInterval(context.get('timer'));\ncontext.set('tracker', undefined);\ncontext.set('timer', undefined);",
+    "libs": [], "x": 630, "y": 360,
+    "wires": [["mb-device-command-json"], ["mb-device-result"]]
+  },
+  {
+    "id": "mb-device-command-json", "type": "json", "z": "mb-device-tab",
+    "name": "命令轉 JSON", "property": "payload", "action": "str", "pretty": false,
+    "x": 930, "y": 300, "wires": [["mb-device-command-out"]]
+  },
+  {
+    "id": "mb-device-command-out", "type": "mqtt out", "z": "mb-device-tab",
+    "name": "發送模擬命令", "topic": "ghosttouch/test/desk-01/command",
+    "qos": "1", "retain": "false", "broker": "mb-device-broker",
+    "x": 1150, "y": 300, "wires": []
+  },
+  {
+    "id": "mb-device-state-in", "type": "mqtt in", "z": "mb-device-tab",
+    "name": "接收模擬回報", "topic": "ghosttouch/test/desk-01/state",
+    "qos": "1", "datatype": "utf8", "broker": "mb-device-broker", "inputs": 0,
+    "x": 160, "y": 400, "wires": [["mb-device-state-json"]]
+  },
+  {
+    "id": "mb-device-state-json", "type": "json", "z": "mb-device-tab",
+    "name": "回報轉物件", "property": "payload", "action": "obj", "pretty": false,
+    "x": 350, "y": 400, "wires": [["mb-device-tracker"]]
+  },
+  {
+    "id": "mb-device-reply-status", "type": "status", "z": "mb-device-tab",
+    "name": "回報斷線標示未知", "scope": ["mb-device-state-in"],
+    "x": 360, "y": 480, "wires": [["mb-device-tracker"]]
+  },
+  {
+    "id": "mb-device-result", "type": "debug", "z": "mb-device-tab",
+    "name": "本輪結果（看 PASS／FAIL）", "active": true, "tosidebar": true,
+    "console": false, "tostatus": false, "complete": "payload", "targetType": "msg",
+    "x": 950, "y": 400, "wires": []
+  },
+  {
+    "id": "mb-device-broker", "type": "mqtt-broker", "name": "本機設備練習 Broker",
+    "broker": "127.0.0.1", "port": "1883", "clientid": "", "autoConnect": true,
+    "usetls": false, "protocolVersion": "4", "keepalive": "30", "cleansession": true,
+    "autoUnsubscribe": true, "birthTopic": "", "closeTopic": "", "willTopic": ""
+  }
+]

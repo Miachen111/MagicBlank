@@ -1,0 +1,158 @@
+# MagicBlank 交接與實機上線手冊
+
+本文件整理目前 B（IoT／Node-RED／控制台）已完成的程式、Node-RED 流程與協定決策，供 **隊友 A（Vision）串接** 與 **拿到 Raspberry Pi 5／Pi 4 實機後接線部署** 直接使用。
+
+> [!IMPORTANT]
+> **實測狀態聲明**：目前所有自動化測試與端到端聯調皆為 **Windows 本機軟體模擬驗證，尚未做硬體實測**。實機通電與實體控制結果請依 [TESTING.md](TESTING.md) 逐項記錄。
+
+---
+
+## 一、目前完成度總覽
+
+| 模組／階段 | 狀態 | 關鍵檔案 |
+| --- | --- | --- |
+| 離線三區網頁控制台 | 已完成（可離線操作） | [dashboard/README.md](../dashboard/README.md) |
+| 本機 MQTT／Node-RED 觀察與按鈕映射 | 已完成（本機模擬驗證） | [iot/flows.json](../iot/flows.json)、[iot/mapping.flows.json](../iot/mapping.flows.json) |
+| 設備命令／回報介面（D006）與模擬 LED | B 已採用，待 A 確認對齊 | [shared/PROTOCOL.md](../shared/PROTOCOL.md)、[iot/device.flows.json](../iot/device.flows.json) |
+| 網頁控制台 ↔ Node-RED WebSocket 雙向橋接 | 已完成（本機模擬驗證） | [iot/dashboard.flows.json](../iot/dashboard.flows.json)、[dashboard/bridge-state.mjs](../dashboard/bridge-state.mjs) |
+| 正式 v1 三步 Session 握手（D007）與雙機路由 | B 已採用並完成骨架，待 A 對接與實機驗證 | [iot/v1.flows.json](../iot/v1.flows.json)、[iot/local/v1-session.mjs](../iot/local/v1-session.mjs) |
+| Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 範本已完成，待上 Pi 套用 | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
+| Pi 5（`desk-01`）LED `gpiod` 轉接層 | 轉接程式已完成，待實機確認 chip／OS 後啟用 | [iot/local/v1-executor.mjs](../iot/local/v1-executor.mjs)、[iot/local/v1-device.mjs](../iot/local/v1-device.mjs) |
+| Pi 4（`light-01`）MG996R 執行端骨架 | 骨架與安全閘門已完成，待實測角度與供電 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
+
+---
+
+## 二、給隊友 A（Vision）的 v1 對接指南
+
+### 1. 必守原則
+- **所有發布訊息一律使用 QoS 1、`retain=false`**。
+- **視覺端只輸出位置與觸控狀態**（`hover / touch_down / touch_up / tracking_lost`），不寫按鈕映射或設備控制。
+- **跨機時鐘不需同步**：三步握手的新鮮度由 IoT 接收端單調時鐘（5000 ms）自行計時，不依賴筆電與 Pi 時鐘一致。
+- **硬體端預設拒絕 `source="simulated"`**：真實視覺程式請送 `source="vision"`。
+
+### 2. 三步握手順序（每次程式啟動或 MQTT 重連都要重跑）
+1. 產生全新 UUID 作為 `session_id`，先訂閱 `ghosttouch/v1/desk-01/session/ready`（QoS 1）。
+2. 發布 `hello` 至 `ghosttouch/v1/desk-01/session/hello`：
+   ```json
+   {
+     "schema_version": 1,
+     "device_id": "desk-01",
+     "session_id": "<新 UUID>",
+     "source": "vision",
+     "mode": "surface_touch",
+     "timestamp_ms": 1730000000000
+   }
+   ```
+3. 收到 `session/ready` 後，核對 `device_id / session_id / source` 並取出 `handshake_nonce`，於 5000 ms 內發布 `ack` 至 `ghosttouch/v1/desk-01/session/ack`：
+   ```json
+   {
+     "schema_version": 1,
+     "device_id": "desk-01",
+     "session_id": "<同上 UUID>",
+     "source": "vision",
+     "handshake_nonce": "<ready 回傳的 nonce>",
+     "timestamp_ms": 1730000000050
+   }
+   ```
+4. 握手完成後，送出 `ghosttouch/v1/desk-01/touch`（`seq` 從 `1` 嚴格遞增）。**第一筆請先送 `hover` 建立追蹤，再送 `touch_down`**；`surface_touch` 的 `touch_down` 必須帶有效數值 `distance_mm`，`tracking_lost` 時 `x / y / distance_mm / confidence` 皆須為 `null`。
+5. 可直接參考與離線自測 Python 範例：[vision/mqtt_handshake_example.py](../vision/mqtt_handshake_example.py)：
+   ```powershell
+   python vision/mqtt_handshake_example.py --self-test
+   ```
+
+---
+
+## 三、給 B／實機上線的雙 Pi 部署檢核清單
+
+硬體分工與完整腳位表見 [docs/HARDWARE.md](HARDWARE.md)。切勿將現場 IP、真實帳號密碼或 `flows_cred.json` 提交到 Git。
+
+### 步驟 A：Pi 5（`desk-01`）跨機 MQTT Broker 設定
+1. 在 Pi 5 安裝並確認 `mosquitto` 服務運作。
+2. 複製 [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example) 至 `/etc/mosquitto/conf.d/magicblank.conf`，複製 [iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) 至 `/etc/mosquitto/acl`。
+3. 依範本註解用 `mosquitto_passwd` 建立四組最小權限帳號：`vision`、`nodered`、`desk01`、`light01`，設權限 `640` 後重啟 `mosquitto`。
+4. 在 Pi 5 的 Node-RED 匯入 [iot/v1.flows.json](../iot/v1.flows.json)，點兩下任一 MQTT 節點 → 點「服務端」旁鉛筆圖示 ✏️（編輯 `v1 Broker`）→ 在「連接」分頁確認 IP／埠、在「安全」分頁填入 `nodered` 帳號與密碼 → 依序按 **更新 → 完成 → 部署**（帳密會存於不進 Git 的 `flows_cred.json`）。
+
+### 步驟 B：Pi 5（`desk-01`）實體 LED（GPIO17／實體 Pin 11）啟用
+> [!IMPORTANT]
+> Pi 5 使用 RP1 I/O 晶片，**不適用舊版 `RPi.GPIO`**。`v1-executor.mjs` 內建系統 `gpioset`（`libgpiod`）轉接層，零原生編譯依賴。
+
+1. 確認 LED 正極串 `330Ω` 電阻接 **GPIO17（Pin 11）**、負極接 **GND（Pin 6）**。
+2. 在 Pi 5 終端機先查系統與 `gpiod` 資訊（並補錄進 [HARDWARE.md](HARDWARE.md)）：
+   ```bash
+   cat /etc/os-release
+   gpiodetect
+   gpioset --version
+   ```
+   確認使用者 40-pin 排針對應的 `gpiochip` 名稱（例如 `gpiochip0` 或 `gpiochip4`）與 `gpiod` 版本（`v2` 或 `v1`）。
+3. 先用環境變數以**軟體模擬**測試連上 Pi 5 Broker：
+   ```bash
+   MQTT_HOST=127.0.0.1 GHOSTTOUCH_DEVICE_ID=desk-01 GHOSTTOUCH_LED_DRIVER=simulation node iot/local/v1-device.mjs
+   ```
+4. 確認通訊正常後，切換 `GHOSTTOUCH_LED_DRIVER=gpio` 啟動實機測試（請將 `<chip>` 換成步驟 2 查到的實際值）：
+   ```bash
+   MQTT_HOST=127.0.0.1 \
+   GHOSTTOUCH_DEVICE_ID=desk-01 \
+   GHOSTTOUCH_LED_DRIVER=gpio \
+   GHOSTTOUCH_GPIO_CHIP=<gpiochip0 或 gpiochip4> \
+   GHOSTTOUCH_GPIOD_API=v2 \
+   GHOSTTOUCH_LED_GPIO_PIN=17 \
+   GHOSTTOUCH_LED_ACTIVE_HIGH=true \
+   node iot/local/v1-device.mjs
+   ```
+   此時 `state.observation` 會誠實回報 `gpio_commanded`。
+
+### 步驟 C：Pi 5 雙軸雲台與 Pi 4（`light-01`）MG996R 安全檢核（未完成前勿啟用實體馬達）
+> [!CAUTION]
+> - **Pi 5 雲台**：外部電源負極與 Pi 5 GND（實體 Pin 14）目前標示「待確認」，**通電前務必先用萬用電表確認共地完成**。
+> - **Pi 4（`light-01`）供電風險**：MG996R 原廠標示堵轉電流 1.4A，直接吃 Pi 4 Pin 2 5V 排針在按壓開關時可能欠壓重啟，**強烈建議改用外部獨立 5V 電源並共地**。
+
+1. 在 Pi 4 先以軟體模擬模式測試跨機連線與 `light-01` 路由（跨機時 `readMqttConfig` 會強制要求帳密）：
+   ```bash
+   MQTT_HOST=<Pi5區域網IP> \
+   MQTT_USERNAME=light01 \
+   MQTT_PASSWORD=<實機密碼> \
+   GHOSTTOUCH_LIGHT_DEVICE_ID=light-01 \
+   GHOSTTOUCH_SERVO_DRIVER=simulation \
+   node iot/local/v1-light-device.mjs
+   ```
+2. 實機量測並與組員確認以下 4 項實測資訊（含先前用組員電腦測試教室電燈開關的紀錄）：
+   - 開關動作屬於單鍵按壓復位，或分「開燈／關燈」雙向角度；
+   - 使用的 PWM 套件／程式、中立角度、按壓角度與停駐時間（ms）；
+   - Pi 4 實際供電方式（獨立電源或 5V Pin 2）與連續按壓時是否出現欠壓（`vcgencmd get_throttled`）或重啟；
+   - 確認安全後將實測數值記入 [docs/HARDWARE.md](HARDWARE.md) 與 [docs/TESTING.md](TESTING.md)，在 `v1-light-executor.mjs` 的 `createHardwareServoDriver` 綁定已驗證過的 PWM 驅動，最後才將 [shared/buttons.json](../shared/buttons.json) 的 `servo_preset.enabled` 改為 `true`。
+
+---
+
+## 四、常用驗證與啟動指令總表
+
+### 契約檢查與全部單元測試（不需硬體、不需開 Broker）
+```powershell
+python tools/check_contract.py
+python tools/simulate_touch.py
+python vision/mqtt_handshake_example.py --self-test
+python -m unittest discover -s tools -p 'test_*_draft.py' -v
+node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs
+```
+
+### Windows 本機 v1 端到端自動驗收（需先啟動 Broker 與已匯入 `iot/v1.flows.json` 的 Node-RED）
+```powershell
+# 終端機 A：Pi 5 desk-01 LED 模擬執行端
+npm.cmd --prefix iot/local run v1-device
+
+# 終端機 B（選用）：Pi 4 light-01 Servo 模擬執行端
+npm.cmd --prefix iot/local run v1-light-device
+
+# 終端機 C：執行 7 項 v1 握手與防重播自動驗收
+npm.cmd --prefix iot/local run v1-session-check
+```
+
+### Windows 本機終端機速查與重開機快速啟動
+詳見 [docs/TERMINAL_CHEATSHEET.md](TERMINAL_CHEATSHEET.md)（各終端機用途、Node-RED 重啟方式與情境啟動清單）及 [iot/local/README.md](../iot/local/README.md#重新開機後快速啟動本機全鏈路模擬)。
+
+---
+
+## 五、交接待辦清單
+- [ ] 請隊友 A 核對 D006／D007 並以 [vision/mqtt_handshake_example.py](../vision/mqtt_handshake_example.py) 對接 `ghosttouch/v1/desk-01/*`。
+- [ ] 補填兩台 Pi 的 OS／RAM／實際主板電源與相機型號至 [docs/HARDWARE.md](HARDWARE.md)。
+- [ ] 於 Pi 5 完成 `GPIO17` 實體 LED 實測並填入 [docs/TESTING.md](TESTING.md)。
+- [ ] 確認 Pi 5 雲台 Pin 14 共地與 Pi 4 獨立馬達供電方案後，再進行 MG996R 實測與開關按壓驗證。

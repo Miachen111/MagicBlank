@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MagicBlank｜離線控制台</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="eyebrow">MAGICBLANK / TOUCH THE INVISIBLE</p><h1>離線互動控制台</h1></div>
+      <span id="mode-badge" class="badge">SIMULATED · 離線模擬</span>
+    </header>
+    <p class="intro">用滑鼠移動與按住，練習一次完整的觸控流程。滑鼠以捏合模式代替按壓，不包含深度辨識。</p>
+    <div class="layout">
+      <section class="panel workspace" aria-labelledby="surface-title">
+        <div class="section-heading"><h2 id="surface-title">桌面操作區</h2><span>左上角 (0, 0)</span></div>
+        <div id="surface" aria-label="滑鼠模擬操作區">
+          <span class="surface-hint">移入以建立追蹤 · 按住以模擬按壓</span>
+          <span id="cursor" hidden></span>
+        </div>
+        <p class="caption">x 向右、y 向下（朝使用者）。按住後移到另一區，不會再次觸發。</p>
+        <div class="controls">
+          <button id="play" disabled>播放共用範例</button>
+          <button id="lost" disabled>模擬追蹤遺失</button>
+          <button id="connection" disabled>暫停模擬連線</button>
+          <button id="bridge" disabled>連接本機 Node-RED</button>
+        </div>
+        <p id="message" role="status">正在讀取共用設定…</p>
+      </section>
+      <aside class="panel" aria-labelledby="status-title">
+        <h2 id="status-title">觀察事件與回報</h2>
+        <dl>
+          <dt>模擬連線</dt><dd id="connection-state">載入中</dd>
+          <dt>追蹤／按壓</dt><dd id="tracking">尚未追蹤</dd>
+          <dt>正規化座標</dt><dd id="coordinates">—</dd>
+          <dt>觸控事件</dt><dd id="touch-state">尚未收到按下</dd>
+          <dt>模擬設備回報</dt><dd id="report">尚無回報</dd>
+        </dl>
+        <div class="device"><span id="led" class="led"></span><div><strong id="led-label">LED 狀態未知</strong><p id="led-source">僅瀏覽器內的模擬狀態</p></div></div>
+        <p id="status-caption" class="caption">未接 MQTT、Node-RED 或 GPIO。未做硬體實測；模擬回報不代表實體 LED 已亮滅。</p>
+      </aside>
+    </div>
+    <section class="panel events"><h2>最近事件</h2><p class="caption">最多保留 12 筆。離線模式為瀏覽器內模擬記錄；本機橋接模式使用待審查之設備草案 d1（模擬來源）。</p><ol id="log" aria-label="最近事件紀錄"></ol></section>
+    <footer>B 的第一個可操作成果 · 按鈕區域來自 shared/buttons.json</footer>
+  </main>
+</body>
+</html>

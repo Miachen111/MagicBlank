@@ -1,0 +1,62 @@
+{
+  "draft_version": 1,
+  "status": "pending_team_review",
+  "cases": [
+    {
+      "name": "vision_surface_touch_handshake",
+      "hello": {
+        "schema_version": 1,
+        "device_id": "desk-01",
+        "session_id": "demo-vision-session-01",
+        "source": "vision",
+        "mode": "surface_touch",
+        "timestamp_ms": 0
+      },
+      "ready": {
+        "schema_version": 1,
+        "device_id": "desk-01",
+        "session_id": "demo-vision-session-01",
+        "source": "vision",
+        "handshake_nonce": "demo-nonce-01",
+        "expires_in_ms": 5000,
+        "timestamp_ms": 0
+      },
+      "ack": {
+        "schema_version": 1,
+        "device_id": "desk-01",
+        "session_id": "demo-vision-session-01",
+        "source": "vision",
+        "handshake_nonce": "demo-nonce-01",
+        "timestamp_ms": 0
+      }
+    },
+    {
+      "name": "simulated_pinch_test_mode_handshake",
+      "hello": {
+        "schema_version": 1,
+        "device_id": "desk-01",
+        "session_id": "demo-sim-session-02",
+        "source": "simulated",
+        "mode": "pinch",
+        "timestamp_ms": 0
+      },
+      "ready": {
+        "schema_version": 1,
+        "device_id": "desk-01",
+        "session_id": "demo-sim-session-02",
+        "source": "simulated",
+        "handshake_nonce": "demo-nonce-02",
+        "expires_in_ms": 5000,
+        "timestamp_ms": 0
+      },
+      "ack": {
+        "schema_version": 1,
+        "device_id": "desk-01",
+        "session_id": "demo-sim-session-02",
+        "source": "simulated",
+        "handshake_nonce": "demo-nonce-02",
+        "timestamp_ms": 0
+      }
+    }
+  ]
+}

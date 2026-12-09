@@ -1,6 +1,32 @@
 # MagicBlank 視覺模組｜A
 
-目前已寫入單路追蹤及雙路接入／時間配對／棋盤校正工具草稿；依使用者指示，尚未安裝依賴、執行或測試。2026-11-24 使用者已確認 Pi 5 與 Waveshare IMX219-83 Stereo Camera；實機環境與新工具行為仍待驗證。
+## 檢查機械臂上的相機角度
+
+固定機位，將單手食指放在要測的按鈕位置，執行 `.venv/bin/python -m vision.check_arm_view --position center`。程式依既有 Pi 擷取模式請求 1640×1232，取最多 10 對間隔至少 0.25 秒的配對樣本。在 `data/arm-view-*/` 的左右對照圖核對綠圈是否落在真正指尖、有沒有被手掌或支架遮住。`report.json` 記錄兩眼同時找到指尖的對數與各眼距最近畫面邊緣的比例。全數辨識成功時離開碼為 0。可在操作區各端重複測試，使用 `--position` 註明位置；標籤由操作者指定。這項測試採用固定姿態且不需要棋盤。選定最終角度後再量桌面零平面。
+
+## Pi 雙目食指離桌高度
+
+固定雙鏡頭與桌面的相對位置，一次只讓一隻手進入共同視野。準備好 `data/stereo_mapping.json`、模型 `models/hand_landmarker.task`、雙目校正檔 `data/stereo-calibration.npz` 與同機位桌面平面 `data/table-plane.json` 後，在專案根目錄執行：
+
+```bash
+.venv/bin/python -m vision.fingertip_height
+```
+
+程式依校正檔要求的尺寸及幀率開啟兩路相機，核對左右 Id、裁切等影像幾何。兩眼各自追蹤食指 Landmark 8，先校直指尖像素，再三角化。每行輸出一筆 JSON，Ctrl+C 結束。
+
+| 欄位或狀態 | 意義 |
+| --- | --- |
+| `xyz_mm` | 食指尖在校直左相機座標系的位置，單位 mm。 |
+| `height_mm` | 指尖到桌面的帶符號垂直距離。桌面定義為 0，朝鏡頭側為正，保留負值以便檢查偏差。 |
+| `ok` | 這一對影格通過幾何與時效檢查，可以讀取高度。 |
+| `invalid` | 這一筆無效。`reason` 記錄原因，高度與 XYZ 均為 `null`。追蹤恢復後從新影格重新計算。 |
+| `uncalibrated` | 缺校正檔或平面檔，程式列出缺檔後結束，離開碼為 2。 |
+
+**桌面平面檔。** JSON 欄位為 `schema_version`（整數 1）、`calibration_id`（與 NPZ metadata 相同）、`frame`（字串 `rectified_left`）、`normal`（三個數值）及 `offset_mm`（毫米）。在校直左相機座標系，以操作區內至少三個不共線的實測桌面點擬合平面。令單位法向量 n 指向鏡頭，任一平面點 A（毫米）給出 d = −n·A。將 n 存入 `normal`，將 d 存入 `offset_mm`，此架設下 d 應為正。程式用 n·X+d 計算指尖 X 的高度。整組鏡頭換角度後需更新桌面平面；左右鏡頭相對位置改變時也需重做雙目校正。[雙目校正指南](../docs/STEREO_CALIBRATION.md)
+
+預設最大校直縱座標差 2 px、最小水平視差 2 px，均是可調的工程起點（`--max-epipolar-px`、`--min-disparity-px`）。配對失敗、指尖超出有效區、三角化退化、重建點在鏡頭後方或推論完成時影格已過期，均輸出無效。兩眼可見的指尖特徵可能有偏移；實體碰桌時讀值的偏差和抖動須在固定機位實測。此入口只輸出高度診斷。
+
+用 `.venv/bin/python -m unittest discover -s tests -p test_fingertip_height.py` 執行合成幾何及失效測試。真實毫米高度仍待有效校正檔與桌面平面驗證。下列內容保留早期開發紀錄。
 
 ## 本次雙路與校正工具：先讀這裡
 

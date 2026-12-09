@@ -76,6 +76,14 @@ class HeightEstimator:
             raise ValueError("影格有效時間須為有限正數。")
 
     def measure(self, pair: FramePair, left_tracker, right_tracker) -> Reading:
+        trackers = {"left": left_tracker, "right": right_tracker}
+        return self._measure(pair, lambda side, eye: trackers[side].track(eye.image_bgr).image_xy_normalized)
+
+    def measure_detected(self, pair: FramePair, tips: dict) -> Reading:
+        """重用該對原圖已偵測的正規化指尖座標，沿用相同的幾何與時效檢查。"""
+        return self._measure(pair, lambda side, eye: tips.get(side))
+
+    def _measure(self, pair, tip_for_eye):
         def invalid(reason):
             return Reading("invalid", reason, pair.pair_id)
 
@@ -83,8 +91,8 @@ class HeightEstimator:
             return invalid(pair.discard_reason or "配對失敗")
         size = self.metadata["image_size"]
         rectified = []
-        for side, index, eye, tracker in (
-            ("left", 1, pair.left, left_tracker), ("right", 2, pair.right, right_tracker)
+        for side, index, eye in (
+            ("left", 1, pair.left), ("right", 2, pair.right)
         ):
             if (
                 eye.camera_id != self.metadata[f"{side}_camera_id"]
@@ -92,7 +100,7 @@ class HeightEstimator:
                 or eye.metadata.get("geometry") != self.metadata["geometry"][side]
             ):
                 return invalid(f"{side} 相機或影像幾何與校正不符")
-            tip = tracker.track(eye.image_bgr).image_xy_normalized
+            tip = tip_for_eye(side, eye)
             if tip is None:
                 return invalid(f"{side} 食指追蹤遺失")
             # 保留次像素座標。Landmark 來自原圖，要先去畸變再投影到校直影像。

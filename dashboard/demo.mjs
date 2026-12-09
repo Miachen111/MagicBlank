@@ -1,6 +1,6 @@
 // 展示頁：讀取視覺程式（vision.button_preview --web）的 /events 逐幀狀態與 /stream.mjpg 畫面。
 // 燈為畫面模擬（尚未連接 Pi 4）；音樂在本瀏覽器播放使用者選擇的本機檔案，不上傳。
-import { createController, DEFAULT_BUTTONS } from './demo-logic.mjs';
+import { ACTIONS, buttonsFromChoice, createController, DEFAULT_BUTTONS } from './demo-logic.mjs';
 
 const $ = id => document.getElementById(id);
 const STATE_TEXT = {
@@ -10,13 +10,48 @@ const EVENT_TEXT = { touch_down: '按下', touch_up: '放開', tracking_lost: '�
 const ZONE_TEXT = { left: '左鍵', right: '右鍵' };
 const METER = { min: -20, max: 120 };
 
-const controller = createController(DEFAULT_BUTTONS);
+const DEFAULT_CHOICE = Object.fromEntries(DEFAULT_BUTTONS.map(b => [b.zone, b.action]));
+const CHOICE_KEY = 'magicblank-demo-buttons';
+let choice = loadChoice();
+let controller = createController(buttonsFromChoice(choice));
 const music = { audio: new Audio(), tracks: [], index: 0 };
 let lightOn = false;
 let lastFrameMs = 0;
 let lastFrame = null;
 
 $('long-s').textContent = DEFAULT_BUTTONS.find(b => b.action === 'music_control').longPressMs / 1000;
+
+// ---- 按鍵功能設定（只存在這台瀏覽器）----
+function loadChoice() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHOICE_KEY));
+    if (saved && ['left', 'right'].every(zone => saved[zone] in ACTIONS)) return saved;
+  } catch { /* 讀不到就用預設 */ }
+  return { ...DEFAULT_CHOICE };
+}
+
+function applyChoice(next, announce) {
+  choice = next;
+  controller = createController(buttonsFromChoice(choice)); // 換設定時取消進行中的按壓
+  localStorage.setItem(CHOICE_KEY, JSON.stringify(choice));
+  for (const zone of ['left', 'right']) $(`choice-${zone}`).value = choice[zone];
+  for (const [name, action] of [['light', 'light_toggle'], ['music', 'music_control']]) {
+    const zones = ['left', 'right'].filter(zone => choice[zone] === action);
+    const key = $(`key-${name}`);
+    key.textContent = zones.length ? zones.map(zone => ZONE_TEXT[zone]).join('＋') : '未指派';
+    key.classList.toggle('none', !zones.length);
+    $(`tag-${name}`).textContent = zones.length === 1 && DEFAULT_CHOICE[zones[0]] === action ? '預設' : '自訂';
+  }
+  if (announce) toast(`左鍵：${ACTIONS[choice.left]}　右鍵：${ACTIONS[choice.right]}`);
+}
+
+for (const zone of ['left', 'right']) {
+  const select = $(`choice-${zone}`);
+  for (const [value, text] of Object.entries(ACTIONS)) select.add(new Option(text + (DEFAULT_CHOICE[zone] === value ? '（預設）' : ''), value));
+  select.addEventListener('change', () => applyChoice({ ...choice, [zone]: select.value }, true));
+}
+$('reset-buttons').addEventListener('click', () => applyChoice({ ...DEFAULT_CHOICE }, true));
+applyChoice(choice, false);
 
 // ---- 事件串流 ----
 const source = new EventSource('/events');
@@ -60,11 +95,11 @@ function render(frame) {
   $('tick-enter').style.left = `${percent(frame.enter_px)}%`;
   $('tick-exit').style.left = `${percent(frame.exit_px)}%`;
 
-  const active = frame.state === 'pressed' || frame.state === 'candidate' ? frame.zone : null;
-  for (const zone of ['left', 'right']) {
-    const card = $(`card-${zone}`);
-    card.classList.toggle('pressed', active === zone && frame.state === 'pressed');
-    card.classList.toggle('arming', active === zone && frame.state === 'candidate');
+  const action = frame.state === 'pressed' || frame.state === 'candidate' ? choice[frame.zone] : null;
+  for (const [name, cardAction] of [['light', 'light_toggle'], ['music', 'music_control']]) {
+    const card = $(`card-${name}`);
+    card.classList.toggle('pressed', action === cardAction && frame.state === 'pressed');
+    card.classList.toggle('arming', action === cardAction && frame.state === 'candidate');
   }
 }
 
@@ -80,11 +115,15 @@ function setPill(id, level, text) {
 
 // ---- 動作 ----
 function perform(action) {
-  const card = $(`card-${action.zone}`);
+  if (action.type === 'slide_next') {
+    log(null, `${ZONE_TEXT[action.zone]} → 簡報下一頁（示範）`);
+    return toast('簡報下一頁（示範功能，未連接設備）');
+  }
+  const card = $(action.type === 'light_toggle' ? 'card-light' : 'card-music');
   card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
   if (action.type === 'light_toggle') {
     lightOn = !lightOn;
-    $('card-left').classList.toggle('on', lightOn);
+    $('card-light').classList.toggle('on', lightOn);
     $('light-state').textContent = lightOn ? '開' : '關';
     log(null, `燈 → ${lightOn ? '開' : '關'}（模擬）`);
   } else if (action.type === 'play_pause') {
@@ -109,7 +148,7 @@ function loadTrack(index, play) {
 
 function updateMusic() {
   const playing = !music.audio.paused;
-  $('card-right').classList.toggle('playing', playing);
+  $('card-music').classList.toggle('playing', playing);
   $('music-state').textContent = !music.tracks.length ? '尚未載入' : playing ? '播放中' : '暫停';
 }
 music.audio.addEventListener('play', () => { updateMusic(); log(null, '音樂 → 播放'); });
@@ -121,7 +160,7 @@ $('music-files').addEventListener('change', event => {
   music.tracks = [...event.target.files]
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'))
     .map(file => ({ name: file.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(file) }));
-  if (music.tracks.length) { loadTrack(0, false); toast(`已載入 ${music.tracks.length} 首，短按右鍵開始播放`); }
+  if (music.tracks.length) { loadTrack(0, false); toast(`已載入 ${music.tracks.length} 首，短按音樂鍵開始播放`); }
 });
 
 // ---- 紀錄與提示 ----

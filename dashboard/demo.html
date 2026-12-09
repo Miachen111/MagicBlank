@@ -46,8 +46,8 @@
       </section>
 
       <div class="functions">
-        <article class="panel fn light" id="card-left" aria-live="polite">
-          <div class="fn-head"><span class="key">左鍵</span><span class="tag">預設</span></div>
+        <article class="panel fn light" id="card-light" aria-live="polite">
+          <div class="fn-head"><span class="key" id="key-light">左鍵</span><span class="tag" id="tag-light">預設</span></div>
           <div class="fn-body">
             <svg class="icon bulb" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5a14 14 0 0 0-8.4 25.2c1.6 1.2 2.4 2.7 2.4 4.3V36h12v-1.5c0-1.6.8-3.1 2.4-4.3A14 14 0 0 0 24 5Z"/><path class="base" d="M18 39h12v2.5a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3Z"/></svg>
             <div>
@@ -59,8 +59,8 @@
           <p class="fn-note">畫面模擬：尚未連接 Pi 4 電燈開關</p>
         </article>
 
-        <article class="panel fn music" id="card-right" aria-live="polite">
-          <div class="fn-head"><span class="key">右鍵</span><span class="tag">預設</span></div>
+        <article class="panel fn music" id="card-music" aria-live="polite">
+          <div class="fn-head"><span class="key" id="key-music">右鍵</span><span class="tag" id="tag-music">預設</span></div>
           <div class="fn-body">
             <div class="ring" id="ring" style="--p:0">
               <svg class="icon note" viewBox="0 0 48 48" aria-hidden="true"><path d="M34 6v24.5a6.5 6.5 0 1 1-3-5.5V13.6L19 16.4v18.1a6.5 6.5 0 1 1-3-5.5V12Z"/></svg>
@@ -79,16 +79,16 @@
 
     <div class="lower">
       <section class="panel settings" aria-labelledby="settings-title">
-        <div class="heading"><h2 id="settings-title">按鍵功能設定</h2><span class="soon">自訂功能 即將開放</span></div>
+        <div class="heading"><h2 id="settings-title">按鍵功能設定</h2><button type="button" class="reset" id="reset-buttons">恢復預設</button></div>
         <div class="setting-row">
           <span class="key">左鍵</span>
-          <select disabled aria-label="左鍵功能"><option>教室電燈 開／關（預設）</option><option>音樂控制</option><option>簡報下一頁</option></select>
+          <select id="choice-left" aria-label="左鍵功能"></select>
         </div>
         <div class="setting-row">
           <span class="key">右鍵</span>
-          <select disabled aria-label="右鍵功能"><option>音樂控制（預設）</option><option>教室電燈 開／關</option><option>簡報下一頁</option></select>
+          <select id="choice-right" aria-label="右鍵功能"></select>
         </div>
-        <p class="muted small">桌面上的按鍵位置由視覺端校正決定；功能對應由網頁與 IoT 層管理，視覺端不需修改。</p>
+        <p class="muted small">選單變更立即生效，記在這台瀏覽器。按鍵位置由視覺端校正決定；功能對應屬網頁與 IoT 層，視覺端不需修改。</p>
       </section>
 
       <section class="panel log-panel" aria-labelledby="log-title">

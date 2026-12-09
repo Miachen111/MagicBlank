@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createController } from './demo-logic.mjs';
+import { buttonsFromChoice, createController } from './demo-logic.mjs';
 
-function run(steps) {
-  const controller = createController();
+function run(steps, buttons) {
+  const controller = createController(buttons);
   let seq = 0;
   const actions = [];
   for (const [t, event, zone, pressId, session = 's1'] of steps) {
@@ -40,4 +40,17 @@ test('重複或倒退的 seq 不重複執行', () => {
   const down = { session_id: 's1', seq: 5, event: 'touch_down', zone: 'left', press_id: 1 };
   assert.equal(controller.handle(down, 0).length, 1);
   assert.equal(controller.handle(down, 10).length, 0);
+});
+
+test('自訂對調：左鍵音樂、右鍵燈', () => {
+  const buttons = buttonsFromChoice({ left: 'music_control', right: 'light_toggle' });
+  assert.deepEqual(run([[0, 'touch_down', 'right', 1], [300, 'touch_up', 'right', 1],
+    [500, 'touch_down', 'left', 2], [900, 'touch_up', 'left', 2]], buttons), ['light_toggle', 'play_pause']);
+});
+
+test('不指派的按鍵不動作，簡報下一頁在按下時觸發一次', () => {
+  const buttons = buttonsFromChoice({ left: 'none', right: 'slide_next' });
+  assert.deepEqual(buttons.map(b => b.zone), ['right']);
+  assert.deepEqual(run([[0, 'touch_down', 'left', 1], [300, 'touch_up', 'left', 1],
+    [500, 'touch_down', 'right', 2], [4000, 'tick'], [4100, 'touch_up', 'right', 2]], buttons), ['slide_next']);
 });

@@ -44,7 +44,7 @@ height_px = 指尖視差 − 桌面視差(左眼 x, y)
 
 `--web` 在區網開唯讀預覽頁（MJPEG 串流＋狀態），沒有任何控制端點，Ctrl+C 結束即關閉；只給 Pi 本機看時加 `--web-host 127.0.0.1`。其他網頁可用 `<img src="http://<Pi 位址>:8081/stream.mjpg">` 嵌入同一畫面。同一區網的人都能開這個網址看到相機畫面，只在需要時啟動。
 
-每幀輸出一行 JSON：`event`（touch_down／touch_up／tracking_lost，其他幀為 null）、`state`、`zone`（按壓鎖定的 left／right）、`press_id`、`height_px`、雙眼指尖與視差等診斷欄位。這是本機診斷格式，尚未依 shared 協定送 MQTT；正式送出前需與 B 確認新增 `zone` 欄位及 `distance_mm=null` 的表面觸控模式。
+每幀輸出一行 JSON：`event`（touch_down／touch_up／tracking_lost，其他幀為 null）、`state`、`zone`（按壓鎖定的 left／right）、`press_id`、`height_px`、雙眼指尖與視差等診斷欄位。這是本機診斷格式，尚未送 MQTT。送出時改用 [觸控事件 v2](../shared/PROTOCOL.md)（zone、press_id、height_px，x、y 為左眼原圖正規化座標）。
 
 ### 狀態機與門檻（探索值，依 2026-12-09 實測設定）
 

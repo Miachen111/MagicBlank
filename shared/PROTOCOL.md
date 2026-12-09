@@ -1,14 +1,27 @@
-# GhostTouch 事件協定 v1
+# GhostTouch 事件協定（觸控事件 v2）
 
 本檔是跨模組介面依據。修改前先同步兩人，版本不相容時提升 schema_version。
 
+## v2 變更摘要（2026-12-10，待 A／B 審查）
+
+v1 → v2 為不相容變更，接收端只接受 `schema_version=2` 的觸控事件，收到 v1 一律拒收。
+
+| 項目 | v1 | v2 | 原因 |
+| --- | --- | --- | --- |
+| 按鍵判斷 | 接收端以 x、y 對照 buttons.json 矩形 | 視覺端輸出 `zone`（left／right），接收端只看 `zone` | 視覺端以雙眼一致、空隙 blocked、按下鎖定判斷，已實測（docs/TESTING.md 2026-12-09） |
+| 高度 | `distance_mm`（毫米） | 刪除；改 `height_px`（視差像素） | 未做公制雙目校正，沒有毫米值；不得把像素當毫米 |
+| x、y | 桌面正規化座標 | 左眼原圖正規化座標，只供畫游標 | 尚未建立桌面座標映射 |
+| 按壓識別 | 無 | `press_id` | 讓 touch_down／touch_up／tracking_lost 對應同一次按壓（規格書第 8 章） |
+
+握手（s1）與設備命令／回報（d1）草案的訊息格式不變，其 `schema_version` 仍為 1，與觸控事件版本分開計算。
+
 ## 觸控事件
 
-MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`。不保留事件（retain=false），不得把舊觸控重播成新指令。QoS 1 可能重送；實際 MQTT 程式需自行設定並驗證，本框架尚未實作傳輸。
+MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`（topic 路徑沿用，不隨 schema 版本改名）。不保留事件（retain=false），不得把舊觸控重播成新指令。QoS 1 可能重送。
 
 | 欄位 | 型別／範圍 | 定義 |
 | --- | --- | --- |
-| schema_version | 整數 1 | 協定版本 |
+| schema_version | 整數 2 | 觸控事件格式版本 |
 | device_id | 非空字串 | 互動桌面識別 |
 | session_id | 非空字串 | 每次視覺程式啟動產生新 UUID |
 | seq | 正整數 | 同一 session 嚴格遞增 |
@@ -16,24 +29,32 @@ MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`。不保留事件（retain
 | source | vision／simulated | 真實視覺或模擬資料 |
 | mode | surface_touch／pinch | 表面觸控或捏合備案 |
 | event | hover／touch_down／touch_up／tracking_lost | 事件種類 |
-| x、y | 0～1 或 null | 桌面正規化座標；tracking_lost 時兩者為 null |
-| distance_mm | 非負有限數或 null | 估計指尖距平面高度；無效或未知為 null |
+| zone | left／right 或 null | 按壓所在按鍵。touch_down、touch_up 必須為 left 或 right；hover、tracking_lost 為 null |
+| press_id | 正整數或 null | 同一 session 內每次按壓遞增。touch_down 與對應 touch_up 必須相同；tracking_lost 帶被取消的按壓，沒有按壓時為 null；hover 為 null |
+| x、y | 0～1 或 null | **左眼原圖正規化座標，只供畫游標，不是桌面座標，接收端不得用來判斷按鍵**；tracking_lost 時為 null |
+| height_px | 有限數或 null | 指尖高出桌面視差平面的量，單位為原圖視差像素，**不是毫米**；碰桌約 0、抬起越高越大，可為小負值。只供顯示與診斷，接收端不得用來判斷碰桌；無效或 tracking_lost 時為 null |
 | confidence | 0～1 或 null | 自定義品質分數，非準確率；未定義前使用 null |
 
-非 tracking_lost 事件必須有有效 x、y。surface_touch 的 touch_down 必須有有效 distance_mm；不可拿未知深度產生表面觸控。捏合可使用 null。追蹤遺失的 distance_mm 與 confidence 皆為 null。
-
-座標原點：使用者面向桌面時的左上角；x 向右、y 向靠近使用者方向增加。相機影像是否鏡像不改變此約定。區域外不夾到邊界產生點擊；先在視覺層拒絕。桌面範圍與座標基底由校正資料決定。
+非 tracking_lost 事件必須有有效 x、y。tracking_lost 的 zone、x、y、height_px、confidence 皆為 null。pinch 模式的 height_px 可為 null。
 
 ## 狀態與重送
+- 碰桌判斷、空隙不觸發、按下鎖定按鍵都在視覺端完成；接收端依 `zone` 與事件執行，不重算。
 - 尚未按壓：hover 可更新游標；符合條件才送一次 touch_down。
-- 已按壓：可繼續 hover 更新位置，但不再次送 touch_down；離開接觸條件送一次 touch_up。
+- 已按壓：可繼續 hover 更新游標，但不再次送 touch_down；離開接觸條件送一次 touch_up，zone 與 press_id 同 touch_down（按住滑到別鍵也不變）。
 - tracking_lost：取消按壓且不執行設備動作；恢復後先重新建立 hover／釋放狀態，不直接按下。
-- 接收端按 device_id、session_id、seq 去重。新 session、重連與來源切換要清除舊按壓狀態；正式接收端還須有 session 握手或其他過期事件拒絕機制。
-- 單靠 seq 或 timestamp 不足以阻止所有舊連線重播；完成傳輸時必須明確設計並驗證。只有即時且通過驗證的 touch_down 可執行動作。
+- 接收端按 device_id、session_id、seq 去重。新 session、重連與來源切換要清除舊按壓狀態；正式接收端須完成 s1 握手。
+- 只有即時且通過驗證的事件可執行動作。
 
 ## 按鈕設定
 
-buttons.json 使用固定矩形區域。命中條件為 `x_min <= x < x_max`、`y_min <= y < y_max`，避免相鄰邊界重複命中。按鈕不可重疊；邊界 1.0 不包含於任何按鈕。三個動作暫定 LED 開、LED 關、Servo 預設位置，Servo 尚未啟用。
+`buttons.json`（schema_version 2）只描述每個 zone 的預設功能，不含座標範圍；按鍵位置由視覺端本機設定決定。網頁可讓使用者改變 zone 對應的功能，但只能從下列白名單選擇：
+
+| action | 行為（IoT 層） |
+| --- | --- |
+| light_toggle | 每次 touch_down 切換燈；IoT 自行保存目前狀態，送出明確的 set 開／關命令 |
+| music_control | 按住達 `long_press_ms` 立即切下一首；未達即放開，於 touch_up 切換播放／暫停；已切歌的同一次按壓放開時不再切換；tracking_lost 不動作 |
+
+`long_press_ms` 預設 3000，依據：兩輪實測單次點按最長 1.97 秒（docs/TESTING.md）。這是設定值，不寫死在程式。
 
 ## 後續設備介面
 
@@ -69,7 +90,7 @@ buttons.json 使用固定矩形區域。命中條件為 `x_min <= x < x_max`、`
 | value | JSON 布林值 | true=開，false=關；不能寫成字串或數字 |
 | timestamp_ms | 非負整數 | 命令紀錄時間，不代表已執行或已驗證新鮮度 |
 
-映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
+v1 時期映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。觸控 v2 的 light_toggle 由 IoT 依保存狀態決定送 true 或 false，命令格式不變。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
 
 ### 回報 state：執行端處理後的結果
 

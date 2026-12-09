@@ -4,7 +4,7 @@ Touch the Invisible.
 
 MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，將桌面上的固定區域作為虛擬按鈕，再由 IoT 層映射為設備操作。專案內的 GhostTouch 名稱用於既有協定與 MQTT topic。
 
-目前已有視覺測試程式、雙目工具草稿、共用事件協定與離線模擬工具；桌面接觸辨識、網頁控制台與設備整合仍待完成。**未做硬體實測，尚不是可直接部署的完整系統。**
+Pi 5 已有雙目擷取與單眼捏合的初步實測，結果見[測試與量測紀錄](docs/TESTING.md)。目前已有指尖高度診斷、雙軸雲台工具、共用事件協定與離線模擬工具。真實離桌高度仍待公制校正與桌面平面驗證，桌面接觸辨識、網頁控制台與設備整合待完成。
 
 ## 專案目錄與文件
 
@@ -18,7 +18,7 @@ MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，
 | `test_webcam.py`、`test_pinch.py`   | Windows 單相機食指與捏合測試入口                                         |
 | [docs/PLAN.md](docs/PLAN.md)             | 三週計畫、決策點與完成條件                                               |
 | [docs/DECISIONS.md](docs/DECISIONS.md)   | 技術決策紀錄；D001 保留早期筆電視覺預設，Pi 路徑的後續資訊見視覺模組文件 |
-| [docs/TESTING.md](docs/TESTING.md)       | 硬體測試與量測紀錄模板                                                   |
+| [docs/TESTING.md](docs/TESTING.md)       | 既有硬體實測結果與量測紀錄模板                                           |
 | `data/`、`models/`                  | 本機影像、校正資料與模型；不提交 Git                                     |
 
 ## 第一次使用：先選擇工作
@@ -30,6 +30,7 @@ MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，
 | 用 Windows 相機看食指或測捏合 | 建立虛擬環境 → 安裝 `requirements-vision.txt` → 準備模型 → 執行測試程式                            |
 | 在 Windows 做離線雙目校正     | 使用獨立環境與 `requirements-calibration.txt`，依 [校正指南](docs/STEREO_CALIBRATION.md) 操作          |
 | 在 Pi 擷取雙目影像            | 先讀 [相機設定](docs/CAMERA_SETUP.md) 與 [依賴分流](vision/DEPENDENCIES.md)，確認系統、接線與左右相機身分 |
+| 在 Pi 量食指離桌高度          | 準備雙目校正與桌面平面檔後，執行 [指尖高度程式](vision/README.md#pi-雙目食指離桌高度) |
 
 以下 PowerShell 指令皆從專案根目錄執行。若要修改檔案，先依下一節建立分支；只執行現有工具可直接準備環境。
 

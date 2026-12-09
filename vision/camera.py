@@ -11,7 +11,6 @@ from threading import Event, Thread
 import time
 from typing import Any
 
-import cv2
 import numpy as np
 
 from .stereo_pairing import EyeFrame, FramePair, TimestampPairer
@@ -173,6 +172,8 @@ class VideoFileSource(FrameSource):
         if not self.path.is_file():
             raise SourceOpenError(f"找不到本機影片：{self.path}")
         try:
+            import cv2
+
             self._capture = cv2.VideoCapture(str(self.path))
             if not self._capture.isOpened():
                 raise ValueError("OpenCV 無法開啟影片，請確認格式與解碼器。")
@@ -192,6 +193,8 @@ class VideoFileSource(FrameSource):
         if self._ended:
             return None
         try:
+            import cv2
+
             ok, image = self._capture.read()
             if not ok:
                 # OpenCV 的 False 同時可能表示 EOF 或解碼錯誤。保守判斷：
@@ -360,6 +363,8 @@ class StereoCamera:
                 self._cameras[side] = camera
                 if not callable(getattr(camera, "cancel_all_and_flush", None)):
                     raise ValueError("此 Picamera2 缺少取消 API，需確認版本。")
+                # Picamera2 首次查詢 sensor_modes 會重新設定串流。
+                sensor_modes = json_value(camera.sensor_modes)
                 config = camera.create_video_configuration(
                     main={"size": self.size, "format": "RGB888"},
                     controls={"FrameRate": self.fps},
@@ -376,7 +381,7 @@ class StereoCamera:
                     "camera_id": entry["camera_id"],
                     "index": entry["index"],
                     "configuration": actual,
-                    "sensor_modes": json_value(camera.sensor_modes),
+                    "sensor_modes": sensor_modes,
                     "camera_properties": json_value(camera.camera_properties),
                     "camera_controls": json_value(camera.camera_controls),
                 }
@@ -431,7 +436,10 @@ class StereoCamera:
                     or image.shape[2] != 3
                     or (image.shape[1], image.shape[0]) != self.size
                 ):
-                    raise ValueError(f"{side} 影像格式／尺寸不符。")
+                    raise ValueError(
+                        f"{side} 影像格式／尺寸不符："
+                        f"shape={image.shape}, dtype={image.dtype}。"
+                    )
                 stamp = metadata.get("SensorTimestamp")
                 exposure = metadata.get("ExposureTime")
                 frame = EyeFrame(

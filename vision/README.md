@@ -1,5 +1,67 @@
 # MagicBlank 視覺模組｜A
 
+## 雙按鈕視覺判斷（left／right）
+
+視覺端只判斷「按了 left 還是 right」與按下／放開／追蹤遺失；按鈕功能（燈、音樂）由網頁與 IoT 層設定。碰桌判斷使用雙目視差，不使用毫米：輸出的 `distance_mm` 固定為 null，高度以 `height_px`（原圖視差像素）表示。**未做 LED／MQTT 整合實測。**
+
+### 原理：為何是雙目，不是單眼 2D
+
+桌面在左右原圖的視差（左眼 x − 右眼 x）近似為左眼影像座標的線性函數。以多個碰桌位置擬合「桌面視差平面」後：
+
+```
+height_px = 指尖視差 − 桌面視差(左眼 x, y)
+```
+
+碰桌約為 0，抬起越高越大。相機斜看桌面，單眼看來「手指抬高」與「手指移到桌面較遠處」相同，只有兩眼視差能分辨。預覽畫面下方同時畫出 height_px（白）與左眼 y 變化（橘）：貼桌前後滑動時橘線大幅變化、白線維持在 0 附近；原地抬起時白線上升。
+
+### 準備（相機或支架移動後都要重做）
+
+1. **桌面視差平面**：手指碰桌，在操作區前後左右至少 5 個分散位置各跑一次 `.venv/bin/python -m vision.check_arm_view --position touch-xxx`，再擬合：
+
+   ```bash
+   .venv/bin/python -m vision.table_disparity data/arm-view-A/report.json data/arm-view-B/report.json ...
+   ```
+
+   程式印出每點擬合殘差與留一法誤差並寫入 `data/table-disparity.json`（已存在時需 `--force`）。留一法超過約 ±12 px 的點，先檢查該次指尖是否抓錯或未貼桌。
+
+2. **按鈕位置**：分別在左、右鍵中心碰桌各拍一次，然後：
+
+   ```bash
+   .venv/bin/python -m vision.button_preview --teach 左鍵/report.json 右鍵/report.json
+   ```
+
+   每眼以中位數為中心，圓半徑取兩鍵中心距離的四分之一；兩眼都落在同一鍵才算命中，中間空隙、越界或雙眼不同皆為 outside。
+
+3. **離線驗收**：`.venv/bin/python -m vision.replay_reports data/arm-view-*/report.json` 以已收的標記資料重播整條判斷，檢查碰桌是否只送一次 touch_down、懸空與空隙是否不觸發。
+
+### 執行
+
+```bash
+.venv/bin/python -m vision.button_preview            # 視窗；Q 或 Esc 結束
+.venv/bin/python -m vision.button_preview --no-window  # 純 SSH，只看 JSON 行
+.venv/bin/python -m vision.button_preview --web 8081   # 筆電瀏覽器開 http://<Pi 位址>:8081/
+```
+
+`--web` 在區網開唯讀預覽頁（MJPEG 串流＋狀態），沒有任何控制端點，Ctrl+C 結束即關閉；只給 Pi 本機看時加 `--web-host 127.0.0.1`。其他網頁可用 `<img src="http://<Pi 位址>:8081/stream.mjpg">` 嵌入同一畫面。同一區網的人都能開這個網址看到相機畫面，只在需要時啟動。
+
+每幀輸出一行 JSON：`event`（touch_down／touch_up／tracking_lost，其他幀為 null）、`state`、`zone`（按壓鎖定的 left／right）、`press_id`、`height_px`、雙眼指尖與視差等診斷欄位。這是本機診斷格式，尚未依 shared 協定送 MQTT；正式送出前需與 B 確認新增 `zone` 欄位及 `distance_mm=null` 的表面觸控模式。
+
+### 狀態機與門檻（探索值，依 2026-12-09 實測設定）
+
+| 設定 | 預設 | 依據 |
+| --- | --- | --- |
+| `--enter-px` | 15 | 碰桌各組 height_px 中位數 −7～+6，單幀最高 +18（一次） |
+| `--exit-px` | 30 | 懸空 3 cm 最低 +52；右鍵懸空 1 cm 為 +10～+36，**1 cm 不保證可分** |
+| `--below-px` | −25 | 碰桌單幀最低約 −15；更低視為錯點，不當作碰桌 |
+| `--press-ms`／`--release-ms` | 100／80 | 規格書 4.5 探索值，以單調時間計 |
+| `--lost-tolerance-ms` | 200 | 短暫遺失不取消按壓；超過即 tracking_lost |
+| `--max-dy-deviation` | 25 | 正常左右 y 差約 −60～−36（中位數 −50）；偏離代表一眼抓錯點，該幀無效 |
+
+- 啟動或追蹤遺失後須先抬起（> exit 持續 80 ms）才可按下，恢復時仍貼桌不補發。
+- 同一鍵持續低於 enter 達 100 ms 才送一次 touch_down；長按不重送，按住時間由 IoT 依 touch_down／touch_up 計算（短按播放暫停、長按切歌）。
+- 按下後鎖定該鍵，貼桌滑到別鍵不觸發；在空隙碰桌或候選期間換鍵進入 blocked，抬起前不觸發任何鍵。
+- Demo 懸空時手抬高約 3 cm 以上。抬手時指尖在畫面上會移出按鈕圓，懸空時顯示 outside 屬正常。
+
 ## 檢查機械臂上的相機角度
 
 固定機位，將單手食指放在要測的按鈕位置，執行 `.venv/bin/python -m vision.check_arm_view --position center`。程式依既有 Pi 擷取模式請求 1640×1232，取最多 10 對間隔至少 0.25 秒的配對樣本。在 `data/arm-view-*/` 的左右對照圖核對綠圈是否落在真正指尖、有沒有被手掌或支架遮住。`report.json` 記錄兩眼同時找到指尖的對數與各眼距最近畫面邊緣的比例。全數辨識成功時離開碼為 0。可在操作區各端重複測試，使用 `--position` 註明位置；標籤由操作者指定。這項測試採用固定姿態且不需要棋盤。選定最終角度後再量桌面零平面。

@@ -46,6 +46,18 @@ height_px = 指尖視差 − 桌面視差(左眼 x, y)
 
 每幀輸出一行 JSON：`event`（touch_down／touch_up／tracking_lost，其他幀為 null）、`state`、`zone`（按壓鎖定的 left／right）、`press_id`、`height_px`、雙眼指尖與視差等診斷欄位。這是本機診斷格式，尚未送 MQTT。送出時改用 [觸控事件 v2](../shared/PROTOCOL.md)（zone、press_id、height_px，x、y 為左眼原圖正規化座標）。
 
+### 送到 MQTT（觸控事件 v2）
+
+```bash
+.venv/bin/python -m vision.button_preview --web 8081 --mqtt
+```
+
+- 連線設定讀專案根目錄 `.env`（不進 Git；格式見 `.env.example`）與 `MQTT_*` 環境變數，環境變數優先。非本機 Broker 必須有帳密。
+- 每次連線或重連：新 session_id → 訂閱 ready → 送 hello → 收到相符 ready 後送 ack → 才開始送觸控。斷線期間不排隊、不補送。
+- 啟用後第一筆一定是 hover（約每 100 ms 一筆，`--hover-interval-ms` 調整）；touch_down／touch_up／tracking_lost 立即送出，QoS 1、retain=false。
+- 連線前就開始的按壓，在新 session 中只會成為 hover，不會產生孤立的 touch_up。
+- B 的 v2 接收端完成前，可用 `tools/mock_vision_receiver.py`（以 nodered 帳號連線）回應握手並逐筆驗證格式；它不送設備命令。
+
 ### 狀態機與門檻（探索值，依 2026-12-09 實測設定）
 
 | 設定 | 預設 | 依據 |

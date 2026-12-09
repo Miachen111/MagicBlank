@@ -143,6 +143,10 @@ def main():
     parser.add_argument("--no-window", action="store_true")
     parser.add_argument("--web", type=int, metavar="PORT",
                         help="在區網開唯讀網頁預覽（例如 8081），筆電瀏覽器開 http://<Pi 位址>:PORT/；不開本機視窗")
+    parser.add_argument("--mqtt", action="store_true",
+                        help="握手後把觸控事件 v2 送到 MQTT；連線設定讀 --env-file 與環境變數")
+    parser.add_argument("--env-file", type=Path, default=Path(".env"))
+    parser.add_argument("--hover-interval-ms", type=float, default=100.0)
     parser.add_argument("--web-host", default="0.0.0.0",
                         help="網頁預覽綁定位址；只給本機看時用 127.0.0.1")
     args = parser.parse_args()
@@ -178,6 +182,15 @@ def main():
         if not args.no_window:
             stack.callback(cv2.destroyAllWindows)
         hub = None
+        publisher = None
+        if args.mqtt:
+            from .mqtt_publisher import MqttSettings, connect, load_env_file
+            settings = MqttSettings.from_env(load_env_file(args.env_file))
+            publisher = connect(settings, SIZE, args.hover_interval_ms)
+            stack.callback(publisher.client.loop_stop)
+            stack.callback(publisher.client.disconnect)
+            print(json.dumps(dict(kind="mqtt", status="connecting", host=settings.host, port=settings.port,
+                                  username=settings.username)), flush=True)
         if args.web is not None:
             from .web_view import FrameHub, start
             hub = FrameHub()
@@ -221,6 +234,10 @@ def main():
             elif invalid_reason is None:
                 invalid_reason = "fingertip_lost"
             step = machine.update(t_ms, pointer_zone, height)
+            mqtt_sent = None
+            if publisher is not None:
+                publisher.tick()
+                mqtt_sent = publisher.handle(step, tips[0], height)
             history.append((height, tips[0][1] if tips[0] else None))
             seq += 1
             print(json.dumps(dict(
@@ -229,6 +246,8 @@ def main():
                 zone=step.zone, pointer_zone=pointer_zone, press_id=step.press_id,
                 distance_mm=None, height_unit="disparity_px", invalid_reason=invalid_reason,
                 pair=pair.pair_id, left_tip=tips[0], right_tip=tips[1], **info,
+                mqtt=None if publisher is None else publisher.status,
+                mqtt_sent=None if mqtt_sent is None else mqtt_sent["event"],
             )), flush=True)
             if hub is not None or not args.no_window:
                 if pair.valid:

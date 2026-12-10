@@ -158,6 +158,7 @@ export function createV1Receiver(buttons, {
   lightDeviceId = 'light-01',
   musicDeviceId = 'music-01',
   allowSimulated = false,
+  pressIndicator = true,
   handshakeTtlMs = 5000,
   commandTimeoutMs = 2000,
   maxRetiredSessions = 256,
@@ -180,6 +181,10 @@ export function createV1Receiver(buttons, {
   const retiredSessions = new Set();
   const knownTriggers = new Map();
   const pendingMusicCommands = new Map();
+  // 按下指示燈：desk-01 LED 在按壓期間亮、放開或取消時熄（與按鈕功能無關）。
+  // indicatorOn 為最後一次送出的值；null 表示未知（啟動、離線或回報失敗後），下一筆觸控事件會先送熄。
+  let indicatorOn = null;
+  const pendingIndicatorCommands = new Map();
 
   const statusOf = (verdict, text) => ({
     fill: verdict === 'PASS' ? 'green' : verdict === 'FAIL' || verdict === 'REJECTED' ? 'red' : verdict === 'WAIT' ? 'blue' : 'grey',
@@ -227,6 +232,30 @@ export function createV1Receiver(buttons, {
     }
     pendingMusicCommands.set(musicCommand.command_id, musicCommand);
     return musicCommand;
+  }
+
+  function attachIndicator(res, triggerSeq) {
+    if (!pressIndicator || !active) return res;
+    const desired = active.press !== null;
+    if (desired === indicatorOn) return res;
+    const command = {
+      schema_version: 1,
+      command_id: `cmd-${newId()}`,
+      device_id: deviceId,
+      session_id: active.sessionId,
+      trigger_seq: triggerSeq,
+      source: active.source,
+      device: 'led',
+      action: 'set',
+      value: desired,
+      timestamp_ms: timestampNow(),
+    };
+    if (pendingIndicatorCommands.size >= maxCommands) {
+      pendingIndicatorCommands.delete(pendingIndicatorCommands.keys().next().value);
+    }
+    pendingIndicatorCommands.set(command.command_id, command);
+    indicatorOn = desired;
+    return { ...res, command };
   }
 
   function clearExpiredHandshake() {
@@ -281,7 +310,156 @@ export function createV1Receiver(buttons, {
     active = null;
     pendingCommand = null;
     pendingMusicCommands.clear();
+    pendingIndicatorCommands.clear();
+    indicatorOn = null;
     led = null;
+  }
+
+  // receiveTouch 驗證通過後套用事件；回傳結果，再由 attachIndicator 依按壓狀態補上指示燈命令。
+  function applyTouch(event, modeChanged) {
+    if (modeChanged) {
+      active.mode = event.mode;
+      active.armed = false;
+      active.press = null;
+    }
+
+    if (event.event === 'tracking_lost') {
+      active.armed = false;
+      active.press = null;
+      return result({ verdict: 'INFO', message: '追蹤遺失，已取消按壓與長按計時' });
+    }
+
+    if (event.event === 'touch_up') {
+      const longTriggered = checkMusicLongPress();
+      const finished = active.press;
+      active.press = null;
+      active.armed = true;
+      if (longTriggered) return longTriggered;
+      if (finished.action === 'music_control') {
+        if (finished.longPressFired) {
+          return result({ verdict: 'INFO', message: '本次長按已切歌，放開不再切換播放／暫停' });
+        }
+        const musicAction = {
+          type: 'play_pause',
+          device_id: deviceId,
+          session_id: active.sessionId,
+          source: active.source,
+          zone: finished.zone,
+          press_id: finished.pressId,
+          trigger_seq: event.seq,
+          timestamp_ms: timestampNow(),
+        };
+        const musicCommand = buildMusicCommand('play_pause', event.seq);
+        lastMusicAction = musicAction;
+        return result({
+          verdict: 'PASS',
+          code: 'MUSIC_PLAY_PAUSE',
+          musicCommand,
+          musicAction,
+          message: `音樂鍵短按放開，切換播放／暫停 (zone=${finished.zone}, press_id=${finished.pressId}, ${musicCommand.command_id})`,
+        });
+      }
+      return result({ verdict: 'INFO', message: '已釋放按壓' });
+    }
+
+    if (event.event === 'hover') {
+      if (!active.press) {
+        active.armed = true;
+        return result({ verdict: 'INFO', message: '更新游標／已建立追蹤' });
+      }
+      const longTriggered = checkMusicLongPress();
+      return longTriggered ?? result({ verdict: 'INFO', message: '按壓中更新游標' });
+    }
+
+    // touch_down
+    if (!active.armed) {
+      return result({ verdict: 'REJECTED', code: 'NOT_ARMED', message: '尚未建立追蹤或尚未解除原按壓' });
+    }
+
+    active.lastPressId = event.press_id;
+    const button = findButtonByZone(currentButtons, event.zone);
+    if (!button) {
+      active.press = {
+        pressId: event.press_id, zone: event.zone, action: null,
+        triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
+      };
+      return result({ verdict: 'INFO', code: 'UNKNOWN_ZONE', message: `找不到 zone 設定 (${event.zone})` });
+    }
+    if (!button.enabled) {
+      active.press = {
+        pressId: event.press_id, zone: event.zone, action: null,
+        triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
+      };
+      return result({ verdict: 'INFO', code: 'BUTTON_DISABLED', message: `按鈕停用 (${button.zone})` });
+    }
+    if (!ACTIONS.has(button.action)) {
+      active.press = {
+        pressId: event.press_id, zone: event.zone, action: null,
+        triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
+      };
+      return result({ verdict: 'INFO', code: 'UNSUPPORTED_ACTION', message: `不支援的動作 (${button.action})` });
+    }
+
+    if (button.action === 'music_control') {
+      const longPressMs = Number.isSafeInteger(button.long_press_ms) && button.long_press_ms > 0
+        ? button.long_press_ms
+        : DEFAULT_LONG_PRESS_MS;
+      active.press = {
+        pressId: event.press_id,
+        zone: event.zone,
+        action: 'music_control',
+        triggerSeq: event.seq,
+        startedAt: monotonicNow(),
+        longPressMs,
+        longPressFired: false,
+      };
+      return result({
+        verdict: 'INFO',
+        code: 'MUSIC_HOLDING',
+        message: `音樂鍵按住中（達 ${longPressMs} ms 切下一首，短按放開播／暫停）`,
+      });
+    }
+
+    // light_toggle: send one press_switch command to light-01 without storing lamp state.
+    active.press = {
+      pressId: event.press_id,
+      zone: event.zone,
+      action: 'light_toggle',
+      triggerSeq: event.seq,
+      startedAt: monotonicNow(),
+      longPressMs: 0,
+      longPressFired: true,
+    };
+    const triggerKey = JSON.stringify([deviceId, active.sessionId, event.seq]);
+    if (knownTriggers.has(triggerKey)) {
+      return result({ verdict: 'REJECTED', code: 'TRIGGER_ALREADY_USED', message: '重複觸發序號' });
+    }
+    if (pendingCommand) {
+      return result({ verdict: 'FAIL', code: 'COMMAND_IN_FLIGHT', message: '上一筆命令尚未回報，這次未發送' });
+    }
+    if (knownTriggers.size >= maxCommands) {
+      return result({ verdict: 'FAIL', code: 'CACHE_FULL', message: '命令紀錄已滿，請重啟接收端' });
+    }
+
+    const lightCommand = {
+      schema_version: 1,
+      command_id: `cmd-${newId()}`,
+      device_id: lightDeviceId,
+      session_id: active.sessionId,
+      trigger_seq: event.seq,
+      source: active.source,
+      device: 'servo',
+      action: 'press_switch',
+      value: 'press',
+      timestamp_ms: timestampNow(),
+    };
+    knownTriggers.set(triggerKey, lightCommand.command_id);
+    pendingCommand = { command: lightCommand, deadline: monotonicNow() + commandTimeoutMs };
+    return result({
+      verdict: 'WAIT',
+      lightCommand,
+      message: `等待 ${lightDeviceId} 按壓開關回報 (${lightCommand.command_id})`,
+    });
   }
 
   return {
@@ -296,6 +474,8 @@ export function createV1Receiver(buttons, {
       lightDeviceId,
       musicDeviceId,
       allowSimulated,
+      pressIndicator,
+      indicatorOn,
       activeSessionId: active?.sessionId ?? null,
       activeSource: active?.source ?? null,
       pendingHandshakeSessionId: pendingHandshake?.sessionId ?? null,
@@ -446,149 +626,7 @@ export function createV1Receiver(buttons, {
       }
 
       active.lastSeq = event.seq;
-      if (modeChanged) {
-        active.mode = event.mode;
-        active.armed = false;
-        active.press = null;
-      }
-
-      if (event.event === 'tracking_lost') {
-        active.armed = false;
-        active.press = null;
-        return result({ verdict: 'INFO', message: '追蹤遺失，已取消按壓與長按計時' });
-      }
-
-      if (event.event === 'touch_up') {
-        const longTriggered = checkMusicLongPress();
-        const finished = active.press;
-        active.press = null;
-        active.armed = true;
-        if (longTriggered) return longTriggered;
-        if (finished.action === 'music_control') {
-          if (finished.longPressFired) {
-            return result({ verdict: 'INFO', message: '本次長按已切歌，放開不再切換播放／暫停' });
-          }
-          const musicAction = {
-            type: 'play_pause',
-            device_id: deviceId,
-            session_id: active.sessionId,
-            source: active.source,
-            zone: finished.zone,
-            press_id: finished.pressId,
-            trigger_seq: event.seq,
-            timestamp_ms: timestampNow(),
-          };
-          const musicCommand = buildMusicCommand('play_pause', event.seq);
-          lastMusicAction = musicAction;
-          return result({
-            verdict: 'PASS',
-            code: 'MUSIC_PLAY_PAUSE',
-            musicCommand,
-            musicAction,
-            message: `音樂鍵短按放開，切換播放／暫停 (zone=${finished.zone}, press_id=${finished.pressId}, ${musicCommand.command_id})`,
-          });
-        }
-        return result({ verdict: 'INFO', message: '已釋放按壓' });
-      }
-
-      if (event.event === 'hover') {
-        if (!active.press) {
-          active.armed = true;
-          return result({ verdict: 'INFO', message: '更新游標／已建立追蹤' });
-        }
-        const longTriggered = checkMusicLongPress();
-        return longTriggered ?? result({ verdict: 'INFO', message: '按壓中更新游標' });
-      }
-
-      // touch_down
-      if (!active.armed) {
-        return result({ verdict: 'REJECTED', code: 'NOT_ARMED', message: '尚未建立追蹤或尚未解除原按壓' });
-      }
-
-      active.lastPressId = event.press_id;
-      const button = findButtonByZone(currentButtons, event.zone);
-      if (!button) {
-        active.press = {
-          pressId: event.press_id, zone: event.zone, action: null,
-          triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
-        };
-        return result({ verdict: 'INFO', code: 'UNKNOWN_ZONE', message: `找不到 zone 設定 (${event.zone})` });
-      }
-      if (!button.enabled) {
-        active.press = {
-          pressId: event.press_id, zone: event.zone, action: null,
-          triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
-        };
-        return result({ verdict: 'INFO', code: 'BUTTON_DISABLED', message: `按鈕停用 (${button.zone})` });
-      }
-      if (!ACTIONS.has(button.action)) {
-        active.press = {
-          pressId: event.press_id, zone: event.zone, action: null,
-          triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
-        };
-        return result({ verdict: 'INFO', code: 'UNSUPPORTED_ACTION', message: `不支援的動作 (${button.action})` });
-      }
-
-      if (button.action === 'music_control') {
-        const longPressMs = Number.isSafeInteger(button.long_press_ms) && button.long_press_ms > 0
-          ? button.long_press_ms
-          : DEFAULT_LONG_PRESS_MS;
-        active.press = {
-          pressId: event.press_id,
-          zone: event.zone,
-          action: 'music_control',
-          triggerSeq: event.seq,
-          startedAt: monotonicNow(),
-          longPressMs,
-          longPressFired: false,
-        };
-        return result({
-          verdict: 'INFO',
-          code: 'MUSIC_HOLDING',
-          message: `音樂鍵按住中（達 ${longPressMs} ms 切下一首，短按放開播／暫停）`,
-        });
-      }
-
-      // light_toggle: send one press_switch command to light-01 without storing lamp state.
-      active.press = {
-        pressId: event.press_id,
-        zone: event.zone,
-        action: 'light_toggle',
-        triggerSeq: event.seq,
-        startedAt: monotonicNow(),
-        longPressMs: 0,
-        longPressFired: true,
-      };
-      const triggerKey = JSON.stringify([deviceId, active.sessionId, event.seq]);
-      if (knownTriggers.has(triggerKey)) {
-        return result({ verdict: 'REJECTED', code: 'TRIGGER_ALREADY_USED', message: '重複觸發序號' });
-      }
-      if (pendingCommand) {
-        return result({ verdict: 'FAIL', code: 'COMMAND_IN_FLIGHT', message: '上一筆命令尚未回報，這次未發送' });
-      }
-      if (knownTriggers.size >= maxCommands) {
-        return result({ verdict: 'FAIL', code: 'CACHE_FULL', message: '命令紀錄已滿，請重啟接收端' });
-      }
-
-      const lightCommand = {
-        schema_version: 1,
-        command_id: `cmd-${newId()}`,
-        device_id: lightDeviceId,
-        session_id: active.sessionId,
-        trigger_seq: event.seq,
-        source: active.source,
-        device: 'servo',
-        action: 'press_switch',
-        value: 'press',
-        timestamp_ms: timestampNow(),
-      };
-      knownTriggers.set(triggerKey, lightCommand.command_id);
-      pendingCommand = { command: lightCommand, deadline: monotonicNow() + commandTimeoutMs };
-      return result({
-        verdict: 'WAIT',
-        lightCommand,
-        message: `等待 ${lightDeviceId} 按壓開關回報 (${lightCommand.command_id})`,
-      });
+      return attachIndicator(applyTouch(event, modeChanged), event.seq);
     },
 
     receiveState(state, { retain = false } = {}) {
@@ -617,6 +655,24 @@ export function createV1Receiver(buttons, {
           verdict: 'PASS',
           message: `${musicCmd.device_id} 已執行 ${musicCmd.action}（${stateText}${trackText}，${state.observation}，${state.command_id}）`,
         });
+      }
+
+      if (state.device_id === deviceId && pendingIndicatorCommands.has(state.command_id)) {
+        const ledCmd = pendingIndicatorCommands.get(state.command_id);
+        if (state.session_id !== ledCmd.session_id || state.source !== ledCmd.source) return null;
+        pendingIndicatorCommands.delete(state.command_id);
+        try { assertV1Pair(ledCmd, state, { allowSimulated }); }
+        catch (err) {
+          led = null;
+          indicatorOn = null;
+          return result({ verdict: 'FAIL', code: 'INVALID_STATE', message: `指示燈回報格式／狀態錯誤：${err.message}` });
+        }
+        led = state.reported_state.led;
+        if (state.result !== 'applied') {
+          indicatorOn = null;
+          return result({ verdict: 'FAIL', code: state.error, message: `${deviceId} 指示燈${state.result === 'rejected' ? '拒絕' : '失敗'}：${state.error}` });
+        }
+        return result({ verdict: 'PASS', message: `按下指示燈已${led ? '亮' : '熄'} (${state.observation}，${state.command_id})` });
       }
 
       if (!pendingCommand) return null;

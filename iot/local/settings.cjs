@@ -26,12 +26,14 @@ module.exports = {
       const lightDeviceId = process.env.GHOSTTOUCH_LIGHT_DEVICE_ID ?? 'light-01';
       const musicDeviceId = process.env.GHOSTTOUCH_MUSIC_DEVICE_ID ?? 'music-01';
       const allowSimulated = process.env.GHOSTTOUCH_ALLOW_SIMULATED === 'true';
+      // 按下指示燈（desk-01 LED 按壓期間亮）預設開啟；設 GHOSTTOUCH_PRESS_LED=false 關閉。
+      const pressIndicator = process.env.GHOSTTOUCH_PRESS_LED !== 'false';
       return {
         buttons: config.buttons,
         create: () => mapping.createMapping(config.buttons),
         createTracker: () => tracker.createCommandTracker(),
         createDashboardBridge: () => bridge.createDashboardBridge(config.buttons),
-        createV1Receiver: () => v1.createV1Receiver(config.buttons, { deviceId, lightDeviceId, musicDeviceId, allowSimulated }),
+        createV1Receiver: () => v1.createV1Receiver(config.buttons, { deviceId, lightDeviceId, musicDeviceId, allowSimulated, pressIndicator }),
       };
     }),
   },

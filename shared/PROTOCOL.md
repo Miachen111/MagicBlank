@@ -92,6 +92,8 @@ MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`（topic 路徑沿用，不
 
 v1 時期映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。觸控 v2 的 `light_toggle` 對應 `light-01` 的 `device="servo", action="press_switch", value="press"`；`music_control` 對應 `music-01`（`ghosttouch/v1/music-01/command` 與 `state`）的 `device="music", action="play_pause" | "next_track", value="trigger"`（`reported_state` 回報 `{ action, playing, track }`，`observation` 為 `simulation` 或 `audio_commanded`）。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
 
+按下指示燈（IoT 層預設開啟，`GHOSTTOUCH_PRESS_LED=false` 可關閉）沿用同一格式：任一按鈕 `touch_down` 後對 `desk-01` 送 `device="led", action="set", value=true`；`touch_up`、`tracking_lost` 或模式切換結束按壓時送 `value=false`。只在亮滅狀態改變時送，`trigger_seq` 為造成改變的觸控事件 `seq`（每筆事件最多一筆指示燈命令，不違反上一條唯一性）。啟動、斷線重連或 desk-01 回報失敗後狀態視為未知，下一筆觸控事件先送一次熄。觸控事件格式不變，非破壞性變更。
+
 ### 回報 state：執行端處理後的結果
 
 | 欄位 | 型別／本草案範圍 | 用途 |

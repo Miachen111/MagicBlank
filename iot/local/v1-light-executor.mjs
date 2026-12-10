@@ -1,15 +1,16 @@
 // v1 Pi 4 (light-01) MG996R light-switch executor skeleton.
+// Presses the toggle switch and returns to neutral; does not store lamp on/off state.
 // Hardware Servo driver strictly requires verified angles, hold duration, and explicit power safety sign-off.
 import { assertV1Command } from './v1-session.mjs';
 
 export function createSimulationServoDriver() {
-  let preset = null;
+  let lastAction = null;
   return {
     observation: 'simulation',
-    getPreset: () => preset,
-    applyPreset(name) {
-      preset = name;
-      return { preset, observation: 'simulation' };
+    getLastAction: () => lastAction,
+    pressSwitch() {
+      lastAction = 'press_switch';
+      return { action: lastAction, observation: 'simulation' };
     },
   };
 }
@@ -66,7 +67,7 @@ export function createV1LightExecutor({
   const triggerIds = new Map();
   const clone = value => structuredClone(value);
 
-  function report(command, result, error = null) {
+  function report(command, result, error = null, actionState = driver.getLastAction()) {
     return {
       schema_version: 1,
       command_id: command.command_id,
@@ -74,7 +75,7 @@ export function createV1LightExecutor({
       session_id: command.session_id,
       source: command.source,
       result,
-      reported_state: { preset: driver.getPreset() },
+      reported_state: { action: actionState },
       observation: driver.observation,
       error,
       timestamp_ms: now(),
@@ -83,7 +84,7 @@ export function createV1LightExecutor({
 
   return {
     snapshot: () => ({
-      preset: driver.getPreset(),
+      lastAction: driver.getLastAction(),
       observation: driver.observation,
       executions,
       activeSession,
@@ -100,45 +101,42 @@ export function createV1LightExecutor({
         if (err.code === 'SIMULATED_NOT_ALLOWED' && command && typeof command === 'object'
             && typeof command.command_id === 'string' && command.device_id === deviceId
             && typeof command.session_id === 'string') {
-          return { state: report(command, 'rejected', 'SIMULATED_NOT_ALLOWED'), executed: false };
+          return { state: report(command, 'rejected', 'SIMULATED_NOT_ALLOWED', null), executed: false };
         }
         return { state: null, ignored: err.message };
       }
       if (command.device_id !== deviceId) return { state: null, ignored: '不是目前電燈控制端' };
       if (retiredSessions.has(command.session_id)) {
-        return { state: report(command, 'rejected', 'SESSION_RETIRED'), executed: false };
+        return { state: report(command, 'rejected', 'SESSION_RETIRED', null), executed: false };
       }
       const fingerprint = JSON.stringify(Object.keys(command).sort().map(key => [key, command[key]]));
       const existing = cache.get(command.command_id);
       if (existing) {
         if (existing.fingerprint !== fingerprint) {
-          return { state: report(command, 'rejected', 'COMMAND_ID_CONFLICT'), executed: false };
+          return { state: report(command, 'rejected', 'COMMAND_ID_CONFLICT', null), executed: false };
         }
         return { state: clone(existing.state), duplicate: true, executed: false };
       }
       const trigger = JSON.stringify([command.device_id, command.session_id, command.trigger_seq]);
       if (triggerIds.has(trigger)) {
-        return { state: report(command, 'rejected', 'TRIGGER_ALREADY_USED'), executed: false };
+        return { state: report(command, 'rejected', 'TRIGGER_ALREADY_USED', null), executed: false };
       }
       if (cache.size >= maxCommands) {
-        return { state: report(command, 'rejected', 'CACHE_FULL'), executed: false };
+        return { state: report(command, 'rejected', 'CACHE_FULL', null), executed: false };
       }
       if (command.session_id !== activeSession) {
         if (activeSession !== null) retiredSessions.add(activeSession);
         activeSession = command.session_id;
       }
       try {
-        driver.applyPreset(command.value);
+        driver.pressSwitch();
         executions++;
-        const state = report(command, 'applied', null);
+        const state = report(command, 'applied', null, 'press_switch');
         cache.set(command.command_id, { fingerprint, state: clone(state) });
         triggerIds.set(trigger, command.command_id);
         return { state, duplicate: false, executed: true };
       } catch (err) {
-        const state = {
-          ...report(command, 'failed', 'DRIVER_FAILURE'),
-          reported_state: { preset: null },
-        };
+        const state = report(command, 'failed', 'DRIVER_FAILURE', null);
         cache.set(command.command_id, { fingerprint, state: clone(state) });
         triggerIds.set(trigger, command.command_id);
         return { state, duplicate: false, executed: false, error: err.message };

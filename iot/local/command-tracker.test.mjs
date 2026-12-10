@@ -75,3 +75,23 @@ test('回報拒絕、回報值錯誤與無效映射都顯示 FAIL', () => {
   assert.equal(second.tracker.receive(wrong).verdict, 'FAIL');
   assert.equal(fixture().tracker.submit(mapped({ source: 'vision' })).verdict, 'FAIL');
 });
+
+test('支援 v2 light_toggle 映射轉送 d1 模擬 LED 切換命令', () => {
+  const { tracker, device } = fixture();
+  const toggle1 = tracker.submit({
+    source: 'simulated', device_id: 'desk-01', session_id: 'session-a', seq: 2,
+    zone: 'left', press_id: 1, action: 'light_toggle', executed: false,
+  });
+  assert.equal(toggle1.verdict, 'WAIT');
+  assert.equal(toggle1.command.value, true);
+  assert.equal(tracker.receive(device.receive(toggle1.command).state).verdict, 'PASS');
+  assert.equal(tracker.snapshot().led, true);
+
+  const toggle2 = tracker.submit({
+    source: 'simulated', device_id: 'desk-01', session_id: 'session-a', seq: 4,
+    zone: 'left', press_id: 2, action: 'light_toggle', executed: false,
+  });
+  assert.equal(toggle2.command.value, false);
+  assert.equal(tracker.receive(device.receive(toggle2.command).state).verdict, 'PASS');
+  assert.equal(tracker.snapshot().led, false);
+});

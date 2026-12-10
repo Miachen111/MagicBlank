@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createV1Receiver } from './v1-session.mjs';
+import { createRequire } from 'node:module';
+import { assertV2TouchEvent, createV1Receiver } from './v1-session.mjs';
 import { createGpiodLedDriver, createHardwareLedDriver, createV1Executor } from './v1-executor.mjs';
 import { createHardwareServoDriver, createV1LightExecutor, validateServoSafetyConfig } from './v1-light-executor.mjs';
 import { readMqttConfig } from './mqtt-config.mjs';
 
-const buttons = JSON.parse(readFileSync(new URL('../../shared/buttons.json', import.meta.url), 'utf8')).buttons;
+const require = createRequire(import.meta.url);
+const buttonConfig = JSON.parse(readFileSync(new URL('../../shared/buttons.json', import.meta.url), 'utf8'));
+const { buttons } = buttonConfig;
+const fixtures = JSON.parse(readFileSync(new URL('../../shared/events.example.json', import.meta.url), 'utf8'));
 
 const makeHello = (extra = {}) => ({
   schema_version: 1,
@@ -19,7 +23,7 @@ const makeHello = (extra = {}) => ({
 });
 
 const makeTouch = (event, seq, extra = {}) => ({
-  schema_version: 1,
+  schema_version: 2,
   device_id: 'desk-01',
   session_id: 'vision-sess-1',
   seq,
@@ -27,10 +31,12 @@ const makeTouch = (event, seq, extra = {}) => ({
   source: 'vision',
   mode: 'surface_touch',
   event,
-  x: event === 'tracking_lost' ? null : 0.2,
-  y: event === 'tracking_lost' ? null : 0.5,
-  distance_mm: event === 'tracking_lost' ? null : (event === 'touch_down' ? 2.0 : 25.0),
-  confidence: event === 'tracking_lost' ? null : 0.9,
+  zone: event === 'touch_down' || event === 'touch_up' ? 'left' : null,
+  press_id: event === 'touch_down' || event === 'touch_up' ? 1 : null,
+  x: event === 'tracking_lost' ? null : 0.46,
+  y: event === 'tracking_lost' ? null : 0.20,
+  height_px: event === 'tracking_lost' ? null : (event === 'touch_down' ? 1.5 : 45.0),
+  confidence: null,
   ...extra,
 });
 
@@ -44,12 +50,52 @@ function fixture(options = {}) {
     ...options,
   });
   receiver.connectionChanged(true);
-  const executor = createV1Executor({ allowSimulated: options.allowSimulated ?? false, now: () => 50001 });
-  return { receiver, executor, setClock: value => { clock = value; } };
+  const lightExec = createV1LightExecutor({ deviceId: 'light-01', allowSimulated: options.allowSimulated ?? false, now: () => 50001 });
+  const ledExec = createV1Executor({ allowSimulated: options.allowSimulated ?? false, now: () => 50001 });
+  return { receiver, lightExec, ledExec, setClock: value => { clock = value; } };
 }
 
-test('預設硬體安全模式拒絕 simulated 握手與觸控，但接受 vision 三步握手並完成 LED 開關', () => {
-  const { receiver, executor } = fixture();
+test('Node-RED settings.cjs 可正常載入 v2 buttons.json 並建立各模組', async () => {
+  const settings = require('./settings.cjs');
+  const api = await settings.functionGlobalContext.magicblankMapping;
+  assert.equal(api.buttons.length, 2);
+  assert.equal(typeof api.create, 'function');
+  assert.equal(typeof api.createTracker, 'function');
+  assert.equal(typeof api.createDashboardBridge, 'function');
+  assert.equal(typeof api.createV1Receiver, 'function');
+  assert.ok(api.createV1Receiver());
+});
+
+test('v2 觸控事件驗證器與 tools/test_contract.py 拒收案例完全一致', () => {
+  const [HOVER, DOWN, , , LOST] = fixtures;
+  const changed = (base, fields) => ({ ...structuredClone(base), source: 'vision', ...fields });
+  const v1Style = changed(DOWN, { distance_mm: 2.0 });
+  delete v1Style.height_px;
+
+  for (const [name, bad] of Object.entries({
+    'v1 version': changed(DOWN, { schema_version: 1 }),
+    'v1 fields (distance_mm)': v1Style,
+    'extra field': changed(DOWN, { extra: 1 }),
+    'touch_down without zone': changed(DOWN, { zone: null }),
+    'unknown zone': changed(DOWN, { zone: 'center' }),
+    'touch_down without press_id': changed(DOWN, { press_id: null }),
+    'hover with zone': changed(HOVER, { zone: 'left' }),
+    'hover with press_id': changed(HOVER, { press_id: 1 }),
+    'lost with zone': changed(LOST, { zone: 'right' }),
+    'lost with coordinates': changed(LOST, { x: 0.5, y: 0.5 }),
+    'lost with height': changed(LOST, { height_px: 3.0 }),
+    'coordinate out of range': changed(HOVER, { x: 1.2 }),
+    'non-finite height': changed(DOWN, { height_px: Number.NaN }),
+    'boolean press_id': changed(DOWN, { press_id: true }),
+  })) {
+    assert.throws(() => assertV2TouchEvent(bad), `assertV2TouchEvent 應拒收：${name}`);
+  }
+  assert.doesNotThrow(() => assertV2TouchEvent(changed(DOWN, { height_px: -4.0 })));
+  assert.doesNotThrow(() => assertV2TouchEvent(changed(DOWN, { height_px: null })));
+});
+
+test('預設硬體安全模式拒絕 simulated，接受 vision s1 握手與 v2 light_toggle 每次送按壓命令給 light-01', () => {
+  const { receiver, lightExec } = fixture();
   assert.equal(receiver.receiveHello(makeHello({ source: 'simulated' })).code, 'SIMULATED_NOT_ALLOWED');
   assert.equal(receiver.receiveTouch(makeTouch('hover', 1)).code, 'NO_ACTIVE_SESSION');
 
@@ -67,27 +113,76 @@ test('預設硬體安全模式拒絕 simulated 握手與觸控，但接受 visio
   });
   assert.equal(ackRes.code, 'SESSION_ACTIVE');
 
-  // First touch_down before hover must be rejected
-  assert.equal(receiver.receiveTouch(makeTouch('touch_down', 1)).code, 'NOT_ARMED');
+  // 第一次未經 hover 直接 touch_down 須拒收
+  assert.equal(receiver.receiveTouch(makeTouch('touch_down', 1, { zone: 'left', press_id: 1 })).code, 'NOT_ARMED');
 
-  // Hover then touch_down on LED ON
+  // hover 後按左鍵 (light_toggle) -> 送 press_switch 給 light-01
   assert.equal(receiver.receiveTouch(makeTouch('hover', 2)).verdict, 'INFO');
-  const onCmd = receiver.receiveTouch(makeTouch('touch_down', 3));
-  assert.equal(onCmd.verdict, 'WAIT');
-  assert.equal(onCmd.command.source, 'vision');
-  assert.equal(onCmd.command.value, true);
+  const first = receiver.receiveTouch(makeTouch('touch_down', 3, { zone: 'left', press_id: 1, height_px: -2.5 }));
+  assert.equal(first.verdict, 'WAIT');
+  assert.equal(first.command, null);
+  assert.equal(first.lightCommand.device_id, 'light-01');
+  assert.equal(first.lightCommand.device, 'servo');
+  assert.equal(first.lightCommand.action, 'press_switch');
+  assert.equal(first.lightCommand.value, 'press');
+  assert.equal(first.lightCommand.source, 'vision');
 
-  const onState = executor.receive(onCmd.command).state;
-  assert.equal(receiver.receiveState(onState).verdict, 'PASS');
-  assert.equal(receiver.snapshot().led, true);
+  const firstState = lightExec.receive(first.lightCommand).state;
+  assert.equal(firstState.result, 'applied');
+  assert.equal(firstState.reported_state.action, 'press_switch');
+  assert.equal(receiver.receiveState(firstState).verdict, 'PASS');
 
-  // Release, hover LED OFF, press LED OFF
-  receiver.receiveTouch(makeTouch('touch_up', 4));
-  receiver.receiveTouch(makeTouch('hover', 5, { x: 0.5 }));
-  const offCmd = receiver.receiveTouch(makeTouch('touch_down', 6, { x: 0.5 }));
-  const offState = executor.receive(offCmd.command).state;
-  assert.equal(receiver.receiveState(offState).verdict, 'PASS');
-  assert.equal(receiver.snapshot().led, false);
+  // 放開後再按一次左鍵：不保存燈狀態，同樣送一次 press_switch 命令（新 command_id）
+  assert.equal(receiver.receiveTouch(makeTouch('touch_up', 4, { zone: 'left', press_id: 1 })).verdict, 'INFO');
+  const second = receiver.receiveTouch(makeTouch('touch_down', 5, { zone: 'left', press_id: 2 }));
+  assert.equal(second.verdict, 'WAIT');
+  assert.equal(second.lightCommand.action, 'press_switch');
+  assert.notEqual(second.lightCommand.command_id, first.lightCommand.command_id);
+  const secondState = lightExec.receive(second.lightCommand).state;
+  assert.equal(receiver.receiveState(secondState).verdict, 'PASS');
+  assert.equal(lightExec.snapshot().executions, 2);
+});
+
+test('v2 music_control 短按播／暫停、長按滿 long_press_ms 立刻切歌、放開不再切、lost 取消長按與序列違規拒收', () => {
+  const { receiver, setClock } = fixture();
+  const ready = receiver.receiveHello(makeHello()).ready;
+  receiver.receiveAck({
+    schema_version: 1, device_id: 'desk-01', session_id: 'vision-sess-1',
+    source: 'vision', handshake_nonce: ready.handshake_nonce, timestamp_ms: 1,
+  });
+  receiver.receiveTouch(makeTouch('hover', 1));
+
+  // 1. 短按：touch_down 不切歌，未滿 3000ms 放開切播／暫停
+  const down1 = receiver.receiveTouch(makeTouch('touch_down', 2, { zone: 'right', press_id: 1 }));
+  assert.equal(down1.musicAction, null);
+  setClock(2999);
+  assert.equal(receiver.sweep(), null);
+  const up1 = receiver.receiveTouch(makeTouch('touch_up', 3, { zone: 'right', press_id: 1 }));
+  assert.equal(up1.verdict, 'PASS');
+  assert.equal(up1.musicAction.type, 'play_pause');
+
+  // 2. 長按：達 3000ms 於 sweep 立刻切下一首；放開時不再觸發 play_pause
+  setClock(5000);
+  receiver.receiveTouch(makeTouch('touch_down', 4, { zone: 'right', press_id: 2 }));
+  setClock(8000);
+  const next = receiver.sweep();
+  assert.equal(next.verdict, 'PASS');
+  assert.equal(next.musicAction.type, 'next_track');
+  assert.equal(receiver.sweep(), null);
+  const up2 = receiver.receiveTouch(makeTouch('touch_up', 5, { zone: 'right', press_id: 2 }));
+  assert.equal(up2.musicAction, null);
+
+  // 3. tracking_lost 取消長按計時且不動作；且不匹配的 press_id／zone 被拒收
+  setClock(9000);
+  receiver.receiveTouch(makeTouch('touch_down', 6, { zone: 'right', press_id: 3 }));
+  assert.equal(receiver.receiveTouch(makeTouch('touch_up', 7, { zone: 'left', press_id: 3 })).code, 'PRESS_MISMATCH');
+  assert.equal(receiver.receiveTouch(makeTouch('touch_up', 7, { zone: 'right', press_id: 9 })).code, 'PRESS_MISMATCH');
+  assert.equal(receiver.receiveTouch(makeTouch('tracking_lost', 7, { press_id: 9 })).code, 'PRESS_MISMATCH');
+  const lost = receiver.receiveTouch(makeTouch('tracking_lost', 7, { press_id: 3 }));
+  assert.equal(lost.verdict, 'INFO');
+  assert.equal(lost.musicAction, null);
+  setClock(15000);
+  assert.equal(receiver.sweep(), null);
 });
 
 test('錯誤 nonce 或過期握手不中斷現行 session；新握手退役舊 session 防重播', () => {
@@ -96,52 +191,44 @@ test('錯誤 nonce 或過期握手不中斷現行 session；新握手退役舊 s
   receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 's1', source: 'vision', handshake_nonce: r1.handshake_nonce, timestamp_ms: 1 });
   receiver.receiveTouch(makeTouch('hover', 1, { session_id: 's1' }));
 
-  // Replayed / un-acked hello with wrong nonce must not kill active s1
   const r2 = receiver.receiveHello(makeHello({ session_id: 's2' })).ready;
   assert.equal(receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 's2', source: 'vision', handshake_nonce: 'wrong', timestamp_ms: 2 }).code, 'INVALID_HANDSHAKE_NONCE');
   assert.equal(receiver.snapshot().activeSessionId, 's1');
 
-  // Expire r2 past 5000ms monotonic clock
   setClock(5000);
   assert.equal(receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 's2', source: 'vision', handshake_nonce: r2.handshake_nonce, timestamp_ms: 3 }).code, 'HANDSHAKE_EXPIRED');
   assert.equal(receiver.snapshot().activeSessionId, 's1');
 
-  // Complete valid handshake for s3 -> retires s1 permanently
   const r3 = receiver.receiveHello(makeHello({ session_id: 's3' })).ready;
   assert.equal(receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 's3', source: 'vision', handshake_nonce: r3.handshake_nonce, timestamp_ms: 4 }).code, 'SESSION_ACTIVE');
-  assert.equal(receiver.receiveTouch(makeTouch('touch_down', 2, { session_id: 's1' })).code, 'SESSION_NOT_ACTIVE');
+  assert.equal(receiver.receiveTouch(makeTouch('touch_down', 2, { session_id: 's1', zone: 'left', press_id: 1 })).code, 'SESSION_NOT_ACTIVE');
   assert.equal(receiver.receiveHello(makeHello({ session_id: 's1' })).code, 'SESSION_RETIRED');
 });
 
-test('MQTT 斷線撤銷 session、跨機時間戳不同步仍不影響握手、硬體驅動未設腳位明確報錯', () => {
-  const { receiver, executor, setClock } = fixture();
-  // Sender timestamp_ms=0 (totally unsynchronized clock vs receiver 50000) still works via receiver monotonic clock
+test('MQTT 斷線撤銷 session、跨機時間戳不同步仍不影響握手、命令逾時與硬體驅動未設腳位報錯', () => {
+  const { receiver, ledExec, setClock } = fixture();
   const ready = receiver.receiveHello(makeHello({ timestamp_ms: 0 })).ready;
   receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 'vision-sess-1', source: 'vision', handshake_nonce: ready.handshake_nonce, timestamp_ms: 0 });
   receiver.receiveTouch(makeTouch('hover', 1, { timestamp_ms: 0 }));
 
-  // Disconnect revokes active session
   assert.equal(receiver.connectionChanged(false).verdict, 'FAIL');
   receiver.connectionChanged(true);
-  assert.equal(receiver.receiveTouch(makeTouch('touch_down', 2)).code, 'NO_ACTIVE_SESSION');
+  assert.equal(receiver.receiveTouch(makeTouch('touch_down', 2, { zone: 'left', press_id: 1 })).code, 'NO_ACTIVE_SESSION');
 
-  // Timeout check on new session
   const r2 = receiver.receiveHello(makeHello({ session_id: 's-timeout' })).ready;
   receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 's-timeout', source: 'vision', handshake_nonce: r2.handshake_nonce, timestamp_ms: 0 });
   receiver.receiveTouch(makeTouch('hover', 1, { session_id: 's-timeout' }));
-  assert.ok(receiver.receiveTouch(makeTouch('touch_down', 2, { session_id: 's-timeout' })).command);
+  assert.ok(receiver.receiveTouch(makeTouch('touch_down', 2, { session_id: 's-timeout', zone: 'left', press_id: 1 })).lightCommand);
   setClock(2000);
   assert.equal(receiver.sweep().code, 'COMMAND_TIMEOUT');
 
-  // Executor rejects simulated command when allowSimulated=false
-  const simRejected = executor.receive({
+  const simRejected = ledExec.receive({
     schema_version: 1, command_id: 'cmd-sim', device_id: 'desk-01', session_id: 's-sim',
     trigger_seq: 2, source: 'simulated', device: 'led', action: 'set', value: true, timestamp_ms: 0,
   });
   assert.equal(simRejected.state.result, 'rejected');
   assert.equal(simRejected.state.error, 'SIMULATED_NOT_ALLOWED');
 
-  // Hardware driver placeholder refuses to guess GPIO chip or pin
   assert.throws(() => createHardwareLedDriver(), /不可猜測/);
 });
 
@@ -185,32 +272,15 @@ test('Pi 5 gpiod 驅動正確產生 v2／v1 gpioset 指令並誠實回報 gpio_c
   assert.deepEqual(callsV1[0], ['gpioset', ['gpiochip0', '17=0']]);
 });
 
-test('Pi 4 light-01 雙機路由與 MG996R 安全參數閘門', () => {
-  // Safety gate rejects unverified power or missing angles
+test('Pi 4 light-01 MG996R 安全參數閘門與拒收 simulated 命令', () => {
   assert.throws(() => validateServoSafetyConfig({ pin: 13, minAngle: 0, maxAngle: 180, neutralAngle: 90, pressAngle: 120, holdMs: 300, powerVerified: false }), /供電安全/);
   assert.throws(() => createHardwareServoDriver({ pin: 13, minAngle: 0, maxAngle: 180, neutralAngle: 90, pressAngle: 120, holdMs: 300, powerVerified: true }), /尚未綁定實機 PWM/);
 
-  // Enable servo_preset only inside this isolated test copy to verify dual-device routing
-  const enabledButtons = buttons.map(b => (b.id === 'servo_preset' ? { ...b, enabled: true } : b));
-  let clock = 0;
-  let seqId = 0;
-  const receiver = createV1Receiver(enabledButtons, {
-    monotonicNow: () => clock, timestampNow: () => 60000, newId: () => String(++seqId),
-  });
-  receiver.connectionChanged(true);
   const lightExec = createV1LightExecutor({ deviceId: 'light-01', now: () => 60001 });
-
-  const ready = receiver.receiveHello(makeHello({ session_id: 's-light' })).ready;
-  receiver.receiveAck({ schema_version: 1, device_id: 'desk-01', session_id: 's-light', source: 'vision', handshake_nonce: ready.handshake_nonce, timestamp_ms: 1 });
-  receiver.receiveTouch(makeTouch('hover', 1, { session_id: 's-light', x: 0.8 }));
-  const routed = receiver.receiveTouch(makeTouch('touch_down', 2, { session_id: 's-light', x: 0.8 }));
-  assert.equal(routed.command, null);
-  assert.equal(routed.lightCommand.device_id, 'light-01');
-  assert.equal(routed.lightCommand.device, 'servo');
-
-  const lightReply = lightExec.receive(routed.lightCommand).state;
-  assert.equal(lightReply.result, 'applied');
-  assert.equal(lightReply.reported_state.preset, 'default');
-  assert.equal(receiver.receiveState(lightReply).verdict, 'PASS');
-  assert.equal(receiver.snapshot().lightPreset, 'default');
+  const simRejected = lightExec.receive({
+    schema_version: 1, command_id: 'cmd-sim-light', device_id: 'light-01', session_id: 's-sim',
+    trigger_seq: 2, source: 'simulated', device: 'servo', action: 'press_switch', value: 'press', timestamp_ms: 0,
+  });
+  assert.equal(simRejected.state.result, 'rejected');
+  assert.equal(simRejected.state.error, 'SIMULATED_NOT_ALLOWED');
 });

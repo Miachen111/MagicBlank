@@ -1,5 +1,5 @@
 // Loopback-only bridge between browser WebSocket and local MQTT simulation pipeline.
-import { validateSimulatedEvent } from '../simulation.mjs';
+import { assertButtonsConfig, validateSimulatedEvent } from '../simulation.mjs';
 import { createMapping } from './mapping.mjs';
 import { createCommandTracker } from './command-tracker.mjs';
 
@@ -54,6 +54,24 @@ export function createDashboardBridge(buttons, options = {}) {
     });
   }
 
+  function handleMusicAction(action) {
+    const label = action.action === 'music_next' ? '切下一首（長按）' : '切換播放／暫停（短按）';
+    const message = `PASS: 模擬音樂 ${label} (${action.zone}, press_id=${action.press_id})`;
+    statusPayload('PASS', message);
+    return {
+      wsMessage: {
+        type: 'music',
+        action: action.action,
+        zone: action.zone,
+        press_id: action.press_id,
+        verdict: 'PASS',
+        message,
+      },
+      verdict: 'PASS',
+      message,
+    };
+  }
+
   return {
     snapshot: () => ({ ...tracker.snapshot(), active, verdict: lastVerdict, message: lastMessage }),
 
@@ -87,6 +105,27 @@ export function createDashboardBridge(buttons, options = {}) {
       if (message.type === 'reset') {
         active = true;
         return resetAll();
+      }
+      if (message.type === 'buttons') {
+        try {
+          assertButtonsConfig({ schema_version: 2, buttons: message.buttons });
+          mapping.setButtons(message.buttons);
+        } catch (err) {
+          const msg = `FAIL: 按鈕設定不在白名單或格式無效：${err.message}`;
+          return output({
+            wsMessages: [{ type: 'error', verdict: 'FAIL', message: msg }],
+            debug: msg,
+            verdict: 'FAIL',
+            message: msg,
+          });
+        }
+        const msg = 'INFO: 已更新本機橋接按鈕功能設定';
+        return output({
+          wsMessages: [statusPayload('INFO', msg)],
+          debug: msg,
+          verdict: 'INFO',
+          message: msg,
+        });
       }
       if (message.type === 'touch') {
         if (!tracker.snapshot().online) {
@@ -127,6 +166,16 @@ export function createDashboardBridge(buttons, options = {}) {
       }];
       if (!mapped.action) {
         return output({ wsMessages });
+      }
+      if (mapped.action.action === 'music_play_pause' || mapped.action.action === 'music_next') {
+        const music = handleMusicAction(mapped.action);
+        wsMessages.push(music.wsMessage);
+        return output({
+          wsMessages,
+          debug: music.message,
+          verdict: music.verdict,
+          message: music.message,
+        });
       }
       const submitted = tracker.submit(mapped.action);
       if (!submitted) return output({ wsMessages });
@@ -171,20 +220,36 @@ export function createDashboardBridge(buttons, options = {}) {
     },
 
     sweep() {
+      const wsMessages = [];
+      let debug = null;
+      let verdict = lastVerdict;
+      let message = lastMessage;
+
+      const longPress = mapping.tick();
+      if (longPress?.action) {
+        const music = handleMusicAction(longPress.action);
+        wsMessages.push(music.wsMessage);
+        debug = music.message;
+        verdict = music.verdict;
+        message = music.message;
+      }
+
       const expired = tracker.sweep();
-      if (!expired) return null;
-      statusPayload(expired.verdict, expired.message);
-      return output({
-        wsMessages: [{
+      if (expired) {
+        statusPayload(expired.verdict, expired.message);
+        wsMessages.push({
           type: 'timeout',
           verdict: expired.verdict,
           message: expired.message,
           snapshot: tracker.snapshot(),
-        }],
-        debug: expired.message,
-        verdict: expired.verdict,
-        message: expired.message,
-      });
+        });
+        debug = expired.message;
+        verdict = expired.verdict;
+        message = expired.message;
+      }
+
+      if (wsMessages.length === 0) return null;
+      return output({ wsMessages, debug, verdict, message });
     },
   };
 }

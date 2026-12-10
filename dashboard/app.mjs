@@ -1,18 +1,48 @@
-import { createSimulation, hitTest } from '../iot/simulation.mjs';
+import {
+  DEFAULT_LONG_PRESS_MS,
+  VALID_ACTIONS,
+  assertButtonsConfig,
+  createSimulation,
+  validateEventSequence,
+  validateSimulatedEvent,
+} from '../iot/simulation.mjs';
 import { createBridgeState, resolveBridgeUrl } from './bridge-state.mjs';
+
+const ACTION_META = Object.freeze({
+  light_toggle: { label: '燈', optionText: 'light_toggle · 電燈按壓開關（light-01）' },
+  music_control: { label: '音樂', optionText: 'music_control · 音樂控制（短按播／暫停、長按切歌）' },
+});
+const ZONE_DEFAULT_POINTS = Object.freeze({
+  left: { x: 0.46, y: 0.20 },
+  right: { x: 0.64, y: 0.29 },
+});
 
 const byId = id => document.getElementById(id);
 const surface = byId('surface');
 const cursor = byId('cursor');
-let buttons, examples, receiver, sessionId;
+const zonesContainer = byId('zones');
+
+let buttons = [];
+let defaultLongPressMs = DEFAULT_LONG_PRESS_MS;
+let examples = [];
+let receiver = null;
+let sessionId = null;
 let sequence = 0;
+let pressCounter = 0;
 let connected = true;
 let playing = false;
-let held = false;
+let heldZone = null;
+let heldPressId = null;
 let position = null;
-let pressedId = null;
+let lastHeightPx = null;
+let pressedZone = null;
+let activePressId = null;
 let generation = 0;
 let commandNumber = 0;
+let lightPressCount = 0;
+let musicPlaying = false;
+let musicTrack = 1;
+let offlineTickTimer = null;
 
 // Local Node-RED WebSocket bridge state (opt-in; offline mode remains default).
 let mode = 'offline'; // 'offline' | 'bridge'
@@ -32,10 +62,36 @@ function log(message) {
 
 function renderLed(ledValue) {
   byId('led').classList.toggle('on', ledValue === true);
+  if (mode === 'offline') {
+    byId('led-label').textContent = lightPressCount === 0
+      ? '電燈開關（待觸發）'
+      : `電燈開關已送出按壓 × ${lightPressCount}（模擬）`;
+    return;
+  }
   if (ledValue === null) {
-    byId('led-label').textContent = 'LED 狀態未知';
+    byId('led-label').textContent = '模擬 LED 狀態未知';
   } else {
     byId('led-label').textContent = `模擬 LED 已${ledValue ? '開' : '關'}`;
+  }
+}
+
+function renderMusic() {
+  byId('music-indicator').classList.toggle('playing', musicPlaying);
+  byId('music-label').textContent = `模擬音樂：${musicPlaying ? '播放中' : '已暫停'} · 第 ${musicTrack} 首`;
+}
+
+function applyMusicAction(action) {
+  if (action === 'music_play_pause') {
+    musicPlaying = !musicPlaying;
+    renderMusic();
+    byId('report').textContent = `模擬音樂：${musicPlaying ? '開始播放' : '已暫停'}（短按放開）`;
+    log(`music · ${musicPlaying ? 'play' : 'pause'} · 第 ${musicTrack} 首（模擬）`);
+  } else if (action === 'music_next') {
+    musicTrack += 1;
+    musicPlaying = true;
+    renderMusic();
+    byId('report').textContent = `模擬音樂：切至第 ${musicTrack} 首（長按達門檻）`;
+    log(`music · next_track → 第 ${musicTrack} 首（模擬）`);
   }
 }
 
@@ -45,19 +101,51 @@ function draw() {
     cursor.style.left = `${position.x * 100}%`;
     cursor.style.top = `${position.y * 100}%`;
   }
-  const hovered = position ? hitTest(buttons, position.x, position.y)?.id : null;
-  for (const region of surface.querySelectorAll('.region')) {
-    region.classList.toggle('hovered', region.dataset.id === hovered);
-    region.classList.toggle('pressed', region.dataset.id === pressedId);
+  const snap = mode === 'offline' && receiver ? receiver.snapshot() : null;
+  for (const card of zonesContainer.querySelectorAll('.zone-card')) {
+    const zone = card.dataset.zone;
+    const isPressed = zone === pressedZone;
+    card.classList.toggle('pressed', isPressed);
+    const fill = card.querySelector('.zone-progress-fill');
+    const note = card.querySelector('.zone-note');
+    const button = buttons.find(item => item.zone === zone);
+    if (fill) {
+      const pct = isPressed && snap?.longPressProgress !== null && snap?.longPressProgress !== undefined
+        ? Math.round(snap.longPressProgress * 100)
+        : 0;
+      fill.style.width = `${pct}%`;
+    }
+    if (note && button) {
+      if (!button.enabled) {
+        note.textContent = '此 zone 目前停用';
+      } else if (isPressed && button.action === 'music_control') {
+        note.textContent = snap?.longPressFired
+          ? '已切下一首（放開不再切換）'
+          : `按住中…達 ${button.long_press_ms} ms 立即切下一首`;
+      } else if (isPressed) {
+        note.textContent = `按壓中（press_id=${activePressId ?? '—'}）`;
+      } else if (button.action === 'music_control') {
+        note.textContent = `短按放開播／暫停 · 長按 ${button.long_press_ms} ms 切歌`;
+      } else {
+        note.textContent = 'touch_down 送一次按壓開關命令（light-01）';
+      }
+    }
   }
-  byId('coordinates').textContent = position ? `${position.x.toFixed(3)}, ${position.y.toFixed(3)}` : '—';
+  byId('zone-state').textContent = pressedZone ? `${pressedZone} / press_id=${activePressId ?? '—'}` : '—';
+  const coordText = position ? `${position.x.toFixed(3)}, ${position.y.toFixed(3)}` : '—';
+  const heightText = lastHeightPx === null ? 'null' : `${lastHeightPx.toFixed(1)} px`;
+  byId('coordinates').textContent = position ? `${coordText} · height_px=${heightText}` : '—';
 }
 
 function updateBridgeControls() {
   const ready = mode === 'bridge' && wsConnected && mqttOnline;
-  byId('play').disabled = mode === 'bridge' ? !ready || playing : !connected || playing;
-  byId('lost').disabled = mode === 'bridge' ? !ready || playing : !connected || playing;
+  const interactive = mode === 'bridge' ? ready && !playing : connected && !playing;
+  byId('play').disabled = !interactive;
+  byId('lost').disabled = !interactive;
   byId('connection').disabled = mode === 'bridge' ? !wsConnected : false;
+  for (const btn of zonesContainer.querySelectorAll('.zone-press')) {
+    btn.disabled = !interactive;
+  }
   if (mode === 'bridge') {
     byId('connection-state').textContent = !wsConnected
       ? 'WebSocket 未連線（請確認 Node-RED 與橋接流程）'
@@ -70,9 +158,13 @@ function updateBridgeControls() {
 function resetLocalPointer() {
   sessionId = crypto.randomUUID();
   sequence = 0;
-  held = false;
+  pressCounter = 0;
+  heldZone = null;
+  heldPressId = null;
   position = null;
-  pressedId = null;
+  lastHeightPx = null;
+  pressedZone = null;
+  activePressId = null;
   lastHoverSentAt = 0;
 }
 
@@ -80,37 +172,55 @@ function newSession() {
   generation += 1;
   resetLocalPointer();
   receiver = createSimulation(buttons, 'desk-01', sessionId);
+  lightPressCount = 0;
   byId('tracking').textContent = connected ? '尚未追蹤' : 'offline · 已取消按壓';
   byId('touch-state').textContent = '尚未收到按下';
   byId('report').textContent = '尚無本工作階段回報';
   renderLed(null);
+  renderMusic();
   draw();
+}
+
+function handleOfflineAction(action, zone) {
+  if (!action) return;
+  if (action === 'music_play_pause' || action === 'music_next') {
+    applyMusicAction(action);
+    return;
+  }
+  if (action === 'light_toggle') {
+    const commandId = `mock-${++commandNumber}`;
+    const currentGeneration = generation;
+    byId('report').textContent = `${commandId} · 等待 light-01 按壓開關回報`;
+    log(`command ${commandId} · light-01 press_switch (zone=${zone}，模擬)`);
+    setTimeout(() => {
+      if (mode !== 'offline' || !connected || generation !== currentGeneration) return;
+      lightPressCount += 1;
+      renderLed(true);
+      byId('report').textContent = `${commandId} · light-01 已按壓開關並回中立（模擬）`;
+      log(`state ${commandId} · light-01 press_switch applied（模擬，不保存燈狀態）`);
+    }, 350); // Visible teaching delay, not a measured hardware/network latency.
+  }
 }
 
 function receiveOffline(event) {
   const result = receiver.receive(event);
   if (!result.accepted) { log(`拒絕：${result.reason}`); return; }
   position = event.event === 'tracking_lost' ? null : { x: event.x, y: event.y };
-  pressedId = result.pressedId;
+  lastHeightPx = event.height_px;
+  pressedZone = result.pressedZone;
+  activePressId = result.pressId;
   byId('tracking').textContent = event.event === 'tracking_lost' ? 'lost · 已取消按壓'
-    : pressedId ? 'pressed · 按壓中' : 'hover · 已追蹤';
-  if (event.event !== 'hover') log(`touch #${event.seq} ${event.event} · ${event.mode}${result.reason ? ` · ${result.reason}` : ''}`);
+    : pressedZone ? `pressed · 按壓 ${pressedZone}` : 'hover · 已追蹤';
+  if (event.event !== 'hover') {
+    log(`touch #${event.seq} ${event.event} zone=${event.zone ?? 'null'} press_id=${event.press_id ?? 'null'}${result.reason ? ` · ${result.reason}` : ''}`);
+  }
   if (event.event === 'touch_down') {
-    byId('touch-state').textContent = result.action ? '已偵測按下（模擬）' : `按下未執行：${result.reason}`;
+    byId('touch-state').textContent = result.action
+      ? `已偵測按下 zone=${event.zone}（模擬）`
+      : `按下 zone=${event.zone}：${result.reason || '按住中'}`;
   }
   if (result.action) {
-    // Internal mock command/ack only; shared command/state schema remains undecided.
-    const commandId = `mock-${++commandNumber}`;
-    const currentGeneration = generation;
-    byId('report').textContent = `${commandId} · 等待模擬回報`;
-    log(`command ${commandId} · ${result.action}（模擬）`);
-    setTimeout(() => {
-      if (mode !== 'offline' || !connected || generation !== currentGeneration) return;
-      const on = result.action === 'led_on';
-      renderLed(on);
-      byId('report').textContent = `${commandId} · 模擬執行端已回報`;
-      log(`state ${commandId} · LED ${on ? 'on' : 'off'}（模擬）`);
-    }, 350); // Visible teaching delay, not a measured hardware/network latency.
+    handleOfflineAction(result.action, result.zone ?? event.zone);
   }
   draw();
 }
@@ -123,16 +233,10 @@ function sendBridge(payload) {
   return false;
 }
 
-function sendBridgeTouch(name, point = position) {
-  if (!wsConnected || !mqttOnline) return;
+function buildV2Event(name, { point = position, zone = null, pressId = null } = {}) {
   const lost = name === 'tracking_lost';
-  if (lost && sequence === 0) return;
-  if (!lost && !point) return;
-  const now = performance.now();
-  if (name === 'hover' && sequence > 0 && now - lastHoverSentAt < 50) return;
-  if (name === 'hover') lastHoverSentAt = now;
-  const event = {
-    schema_version: 1,
+  return {
+    schema_version: 2,
     device_id: 'desk-01',
     session_id: sessionId,
     seq: ++sequence,
@@ -140,36 +244,36 @@ function sendBridgeTouch(name, point = position) {
     source: 'simulated',
     mode: 'pinch',
     event: name,
+    zone: name === 'touch_down' || name === 'touch_up' ? zone : null,
+    press_id: name === 'hover' ? null : pressId,
     x: lost ? null : point.x,
     y: lost ? null : point.y,
-    distance_mm: null,
+    height_px: null,
     confidence: null,
   };
+}
+
+function sendBridgeTouch(name, options = {}) {
+  if (!wsConnected || !mqttOnline) return;
+  const lost = name === 'tracking_lost';
+  if (lost && sequence === 0) return;
+  if (!lost && !options.point && !position) return;
+  const now = performance.now();
+  if (name === 'hover' && sequence > 0 && now - lastHoverSentAt < 50) return;
+  if (name === 'hover') lastHoverSentAt = now;
+  const event = buildV2Event(name, options);
   sendBridge({ type: 'touch', event });
 }
 
-function emit(name, point = position) {
+function emit(name, options = {}) {
   if (mode === 'bridge') {
-    sendBridgeTouch(name, point);
+    sendBridgeTouch(name, options);
     return;
   }
   if (!connected) return;
   const lost = name === 'tracking_lost';
-  if (!lost && !point) return;
-  receiveOffline({
-    schema_version: 1,
-    device_id: 'desk-01',
-    session_id: sessionId,
-    seq: ++sequence,
-    timestamp_ms: Date.now(),
-    source: 'simulated',
-    mode: 'pinch',
-    event: name,
-    x: lost ? null : point.x,
-    y: lost ? null : point.y,
-    distance_mm: null,
-    confidence: null,
-  });
+  if (!lost && !options.point && !position) return;
+  receiveOffline(buildV2Event(name, options));
 }
 
 function handleBridgeMessage(msg) {
@@ -199,18 +303,30 @@ function handleBridgeMessage(msg) {
     const event = msg.event;
     if (event) {
       position = event.event === 'tracking_lost' ? null : { x: event.x, y: event.y };
-      if (event.event === 'tracking_lost' || event.event === 'touch_up') pressedId = null;
-      else if (event.event === 'touch_down') pressedId = msg.action?.button_id ?? null;
+      lastHeightPx = event.height_px ?? null;
+      if (event.event === 'tracking_lost' || event.event === 'touch_up') {
+        pressedZone = null;
+        activePressId = null;
+      } else if (event.event === 'touch_down') {
+        pressedZone = event.zone;
+        activePressId = event.press_id;
+      }
       byId('tracking').textContent = event.event === 'tracking_lost' ? 'lost · 已取消按壓'
-        : pressedId ? 'pressed · 按壓中' : 'hover · 已追蹤';
+        : pressedZone ? `pressed · 按壓 ${pressedZone}` : 'hover · 已追蹤';
       if (event.event !== 'hover') {
-        log(`touch #${event.seq} ${event.event} · ${event.mode}${diag.reason ? ` · ${diag.reason}` : ''}`);
+        log(`touch #${event.seq} ${event.event} zone=${event.zone ?? 'null'} press_id=${event.press_id ?? 'null'}${diag.reason ? ` · ${diag.reason}` : ''}`);
       }
       if (event.event === 'touch_down') {
-        byId('touch-state').textContent = msg.action ? '已偵測按下（已送往 Node-RED）' : `按下未執行：${diag.reason}`;
+        byId('touch-state').textContent = msg.action
+          ? `已偵測按下 zone=${event.zone}（已送往 Node-RED）`
+          : `按下 zone=${event.zone}：${diag.reason || '按住中'}`;
       }
       draw();
     }
+    return;
+  }
+  if (msg.type === 'music') {
+    applyMusicAction(msg.action);
     return;
   }
   if (msg.type === 'command') {
@@ -265,10 +381,10 @@ function enterOfflineMode() {
   byId('mode-badge').classList.remove('bridge');
   byId('bridge').textContent = '連接本機 Node-RED';
   byId('connection').textContent = '暫停模擬連線';
-  byId('led-source').textContent = '僅瀏覽器內的模擬狀態';
-  byId('status-caption').textContent = '未接 MQTT、Node-RED 或 GPIO。未做硬體實測；模擬回報不代表實體 LED 已亮滅。';
+  byId('led-source').textContent = '每次 touch_down 送一次按壓命令（模擬）';
+  byId('status-caption').textContent = '未接 MQTT、Node-RED 或 GPIO。未做硬體實測；模擬回報不代表實體設備已動作。';
   byId('connection-state').textContent = '離線模擬 · 可操作';
-  byId('message').textContent = '已切回離線模擬。請移入操作區，再在「LED 開」按下滑鼠左鍵。';
+  byId('message').textContent = '已切回離線模擬。請點按下方左／右鍵模擬區，或調整各 zone 功能。';
   newSession();
   updateBridgeControls();
 }
@@ -293,8 +409,8 @@ function enterBridgeMode() {
   byId('mode-badge').classList.add('bridge');
   byId('bridge').textContent = '切回離線模擬';
   byId('connection').textContent = '重設新一輪模擬';
-  byId('led-source').textContent = '來自本機模擬 LED 執行端回報（simulation）';
-  byId('status-caption').textContent = `本機橋接 ${wsUrl}（127.0.0.1）；未做硬體實測，模擬回報不代表實體 LED 已亮滅。`;
+  byId('led-source').textContent = '來自本機模擬 LED 執行端回報（d1 simulation）';
+  byId('status-caption').textContent = `本機橋接 ${wsUrl}（127.0.0.1）；未做硬體實測，模擬回報不代表實體設備已動作。`;
   byId('tracking').textContent = '尚未追蹤';
   byId('touch-state').textContent = '尚未收到按下';
   byId('report').textContent = '連線本機 Node-RED 中…';
@@ -317,9 +433,10 @@ function enterBridgeMode() {
     wsConnected = true;
     resetLocalPointer();
     bridgeState.reset();
+    sendBridge({ type: 'buttons', buttons });
     sendBridge({ type: 'reset' });
     byId('report').textContent = '尚無本工作階段回報';
-    byId('message').textContent = '已連接本機 Node-RED：可用滑鼠操作、點「播放共用範例」，或先點「重設新一輪模擬」後在終端機跑 publish-events。';
+    byId('message').textContent = '已連接本機 Node-RED：可操作下方左／右鍵模擬區或點「播放共用範例」。';
     log(`WebSocket 已連線：${wsUrl}`);
     updateBridgeControls();
   };
@@ -361,68 +478,170 @@ function pointOf(event) {
 }
 
 function loseTracking() {
-  held = false;
-  emit('tracking_lost');
+  const cancelledPressId = heldPressId;
+  heldZone = null;
+  heldPressId = null;
+  emit('tracking_lost', { pressId: cancelledPressId });
+}
+
+function updateZoneAction(zone, nextAction) {
+  if (!VALID_ACTIONS.includes(nextAction)) {
+    log(`拒絕：功能 ${nextAction} 不在白名單內`);
+    return;
+  }
+  const nextButtons = buttons.map(button => {
+    if (button.zone !== zone) return button;
+    const updated = {
+      zone: button.zone,
+      label: ACTION_META[nextAction].label,
+      action: nextAction,
+      enabled: button.enabled,
+    };
+    if (nextAction === 'music_control') {
+      updated.long_press_ms = Number.isSafeInteger(button.long_press_ms) && button.long_press_ms > 0
+        ? button.long_press_ms
+        : defaultLongPressMs;
+    }
+    return updated;
+  });
+  assertButtonsConfig({ schema_version: 2, buttons: nextButtons });
+  buttons = nextButtons;
+  if (receiver) receiver.setButtons(buttons);
+  if (mode === 'bridge' && wsConnected) {
+    sendBridge({ type: 'buttons', buttons });
+  }
+  log(`設定已更新：zone=${zone} → ${nextAction}`);
+  renderZoneCards();
+  updateBridgeControls();
+  draw();
+}
+
+function pressZoneStart(zone) {
+  if (playing || heldZone !== null) return;
+  if (mode === 'offline' && !connected) return;
+  if (mode === 'bridge' && (!wsConnected || !mqttOnline)) return;
+  const point = position ?? ZONE_DEFAULT_POINTS[zone];
+  lastHoverSentAt = 0;
+  emit('hover', { point });
+  const nextPressId = ++pressCounter;
+  heldZone = zone;
+  heldPressId = nextPressId;
+  emit('touch_down', { point, zone, pressId: nextPressId });
+}
+
+function pressZoneRelease() {
+  if (playing || !heldZone || heldPressId === null) return;
+  const zone = heldZone;
+  const pressId = heldPressId;
+  const point = position ?? ZONE_DEFAULT_POINTS[zone];
+  heldZone = null;
+  heldPressId = null;
+  emit('touch_up', { point, zone, pressId });
+}
+
+function renderZoneCards() {
+  zonesContainer.innerHTML = '';
+  for (const button of buttons) {
+    const card = document.createElement('div');
+    card.className = `zone-card${button.enabled ? '' : ' disabled'}`;
+    card.dataset.zone = button.zone;
+
+    const header = document.createElement('div');
+    header.className = 'zone-header';
+    const title = document.createElement('strong');
+    title.textContent = button.zone === 'left' ? `左鍵：${button.label}` : `右鍵：${button.label}`;
+    const tag = document.createElement('span');
+    tag.textContent = `zone=${button.zone}`;
+    header.append(title, tag);
+
+    const configLabel = document.createElement('label');
+    configLabel.className = 'zone-config';
+    configLabel.textContent = '功能設定（白名單）';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `${button.zone} 鍵功能設定`);
+    for (const action of VALID_ACTIONS) {
+      const opt = document.createElement('option');
+      opt.value = action;
+      opt.textContent = ACTION_META[action].optionText;
+      opt.selected = button.action === action;
+      select.append(opt);
+    }
+    select.addEventListener('change', event => updateZoneAction(button.zone, event.target.value));
+    configLabel.append(select);
+
+    const pressBtn = document.createElement('button');
+    pressBtn.type = 'button';
+    pressBtn.className = 'zone-press';
+    pressBtn.textContent = `按住模擬 ${button.zone === 'left' ? '左鍵 (left)' : '右鍵 (right)'}`;
+    pressBtn.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      pressZoneStart(button.zone);
+    });
+
+    const track = document.createElement('div');
+    track.className = 'zone-progress-track';
+    const fill = document.createElement('div');
+    fill.className = 'zone-progress-fill';
+    track.append(fill);
+
+    const note = document.createElement('div');
+    note.className = 'zone-note';
+
+    card.append(header, configLabel, pressBtn, track, note);
+    zonesContainer.append(card);
+  }
 }
 
 async function start() {
   const responses = await Promise.all([fetch('../shared/buttons.json'), fetch('../shared/events.example.json')]);
   if (responses.some(response => !response.ok)) throw new Error('共用 JSON 載入失敗');
   const [config, fixtures] = await Promise.all(responses.map(response => response.json()));
-  if (config.schema_version !== 1 || !Array.isArray(config.buttons) || config.buttons.length !== 3
-      || !Array.isArray(fixtures) || fixtures.length === 0) throw new Error('共用資料格式不符');
-  buttons = config.buttons; examples = fixtures;
-  for (const button of buttons) {
-    const region = document.createElement('div');
-    region.className = `region${button.enabled ? '' : ' disabled'}`;
-    region.dataset.id = button.id;
-    Object.assign(region.style, {
-      left: `${button.x_min * 100}%`, top: `${button.y_min * 100}%`,
-      width: `${(button.x_max - button.x_min) * 100}%`, height: `${(button.y_max - button.y_min) * 100}%`,
-    });
-    const title = document.createElement('strong'); title.textContent = button.label;
-    const note = document.createElement('small'); note.textContent = button.enabled ? '模擬操作' : '停用 · 等待硬體確認';
-    region.append(title, note); surface.append(region);
+  assertButtonsConfig(config);
+  if (!Array.isArray(fixtures) || fixtures.length === 0 || !fixtures.every(validateSimulatedEvent)) {
+    throw new Error('共用觸控事件範例不符合 v2 格式');
   }
+  validateEventSequence(fixtures);
+
+  buttons = config.buttons;
+  const musicBtn = buttons.find(b => b.action === 'music_control');
+  if (musicBtn && Number.isSafeInteger(musicBtn.long_press_ms)) {
+    defaultLongPressMs = musicBtn.long_press_ms;
+  }
+  examples = fixtures;
+  renderZoneCards();
   newSession();
+
+  offlineTickTimer = setInterval(() => {
+    if (mode !== 'offline' || !connected || !receiver) return;
+    const triggered = receiver.tick();
+    if (triggered?.action) {
+      log(`long_press zone=${triggered.zone} press_id=${triggered.pressId} · ${triggered.reason}`);
+      handleOfflineAction(triggered.action, triggered.zone);
+    }
+    if (pressedZone) draw();
+  }, 100);
+
   byId('connection-state').textContent = '離線模擬 · 可操作';
   for (const id of ['play', 'lost', 'connection', 'bridge']) byId(id).disabled = false;
-  byId('message').textContent = '請移入操作區，再在「LED 開」按下滑鼠左鍵；或點「連接本機 Node-RED」進入橋接模式。';
+  updateBridgeControls();
+  byId('message').textContent = '請移入游標區並點按下方左／右鍵模擬按鈕，或點「播放共用範例」。';
 
   surface.addEventListener('pointermove', event => {
     if (playing) return;
     if (mode === 'offline' && !connected) return;
     if (mode === 'bridge' && (!wsConnected || !mqttOnline)) return;
     const point = pointOf(event);
-    if (!point) { loseTracking(); return; }
-    // A held pointer returning after lost must be released before rearming.
-    if (event.buttons && !held) return;
-    emit('hover', point);
-  });
-
-  surface.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || playing) return;
-    if (mode === 'offline' && !connected) return;
-    if (mode === 'bridge' && (!wsConnected || !mqttOnline)) return;
-    event.preventDefault();
-    const point = pointOf(event);
     if (!point) return;
-    lastHoverSentAt = 0; // Ensure hover at press point is always sent immediately.
-    emit('hover', point);
-    held = true;
-    emit('touch_down', point);
+    if (event.buttons && !heldZone) return;
+    emit('hover', { point });
   });
 
   window.addEventListener('pointerup', event => {
-    if (event.button !== 0 || playing || !held) return;
-    held = false;
-    emit('touch_up', pointOf(event) ?? position);
+    if (event.button !== 0 || playing || !heldZone) return;
+    pressZoneRelease();
   });
 
-  surface.addEventListener('pointerleave', () => {
-    if (playing) return;
-    if (mode === 'offline' ? connected : wsConnected && mqttOnline) loseTracking();
-  });
   surface.addEventListener('pointercancel', () => {
     if (playing) return;
     if (mode === 'offline' ? connected : wsConnected && mqttOnline) loseTracking();
@@ -447,7 +666,7 @@ async function start() {
       renderLed(null);
       draw();
       sendBridge({ type: 'reset' });
-      byId('message').textContent = '已重設新一輪模擬：可直接滑鼠操作，或在終端機執行 publish-events。';
+      byId('message').textContent = '已重設新一輪模擬：可操作左／右鍵模擬區，或在終端機執行 publish-events。';
       return;
     }
     connected = !connected;
@@ -472,11 +691,13 @@ async function start() {
       bridgeState.reset();
       renderLed(null);
       draw();
+      sendBridge({ type: 'buttons', buttons });
       sendBridge({ type: 'reset' });
-      byId('message').textContent = '正在透過本機 Node-RED 播放 shared/events.example.json（模擬資料）。';
+      byId('message').textContent = '正在透過本機 Node-RED 播放 shared/events.example.json（v2 模擬資料）。';
       await new Promise(resolve => setTimeout(resolve, 150));
       for (const fixture of examples) {
         if (mode !== 'bridge' || !wsConnected || !mqttOnline || generation !== currentGeneration) break;
+        if (fixture.press_id && fixture.press_id > pressCounter) pressCounter = fixture.press_id;
         sendBridge({
           type: 'touch',
           event: { ...fixture, session_id: sessionId, seq: ++sequence, timestamp_ms: Date.now() },
@@ -485,20 +706,21 @@ async function start() {
       }
       playing = false;
       updateBridgeControls();
-      if (mode === 'bridge') byId('message').textContent = '範例播放已結束；可繼續滑鼠操作或重設新一輪模擬。';
+      if (mode === 'bridge') byId('message').textContent = '範例播放已結束；可繼續操作左／右鍵或重設新一輪模擬。';
       return;
     }
     newSession();
     const offlineGen = generation;
-    byId('message').textContent = '正在播放 shared/events.example.json（預錄模擬資料）。';
+    byId('message').textContent = '正在播放 shared/events.example.json（v2 預錄模擬資料）。';
     for (const fixture of examples) {
       if (mode !== 'offline' || !connected || generation !== offlineGen) break;
+      if (fixture.press_id && fixture.press_id > pressCounter) pressCounter = fixture.press_id;
       receiveOffline({ ...fixture, session_id: sessionId, seq: ++sequence });
       await new Promise(resolve => setTimeout(resolve, 650));
     }
     playing = false;
     updateBridgeControls();
-    if (mode === 'offline') byId('message').textContent = '範例播放已結束；可回到滑鼠操作。';
+    if (mode === 'offline') byId('message').textContent = '範例播放已結束；可回到下方左／右鍵操作。';
   });
 }
 

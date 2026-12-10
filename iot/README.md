@@ -29,7 +29,7 @@
 - **按下指示燈（任一鍵）**：按壓期間 `desk-01` LED 亮，`touch_up`／`tracking_lost` 時熄；與按鈕功能無關，只在亮滅改變時送 `led set` 命令。預設開啟，Node-RED 啟動前設 `GHOSTTOUCH_PRESS_LED=false` 可關閉。視覺程式整個中斷（不再送事件）時燈會停在最後狀態，直到下一次握手後的第一筆事件。
 - **Node-RED 管理規範**：流程匯出為 `*.flows.json` 納入 Git，嚴禁提交 `flows_cred.json`、密碼或私人設定；整合匯入前先備份既有流程。
 
-完整本機操作與跨機部署步驟見 [本機練習說明](local/README.md) 與 [交接與實機上線手冊](../docs/HANDOVER.md)。**2026-12-10 已在 Pi 4 實測：相機按左鍵 → Node-RED → light-01 → MG996R 按一下（見 [TESTING.md](../docs/TESTING.md)）；實體 LED 與 mp3 播放尚未整合。**
+完整本機操作與跨機部署步驟見 [本機練習說明](local/README.md) 與 [交接與實機上線手冊](../docs/HANDOVER.md)。**2026-12-10 已在 Pi 4 實測：相機按左鍵 → Node-RED → light-01 → MG996R 按一下（見 [TESTING.md](../docs/TESTING.md)）。2026-12-11 已實測按下指示燈：相機按任一鍵 → desk-01 GPIO17 LED 亮、放開熄。**
 
 ---
 

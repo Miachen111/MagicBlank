@@ -109,6 +109,14 @@
 - 主要漏觸原因是左右眼指尖 y 差暴衝（`vertical_offset_outlier`，全程 292 幀），多發生在抬手的瞬間。可能的改善（未實作、未驗證）：遺失前最後一筆有效高度已高於 exit 時，恢復後不必再要求抬起。這會放寬「恢復時仍貼桌不補發」，需兩人討論。
 - 未做：延遲量測、錄影對照真值、按住時 Broker 斷線。
 
+## 2026-12-10｜右鍵音樂（Pi 4 music-01，mpv）相機實按端到端
+
+- 分支：Pi 4 與 Pi 5 Node-RED 皆用 B 的 `feature/pi4-music-player`（74749aa，PR #10 未合併）。Pi 5 Mosquitto 新增 `music01` 帳號並換上新版 ACL（舊檔備份為 `/etc/mosquitto/acl.bak-1210`、`passwd.bak-1210`）；Node-RED 以 admin API 重新部署新版 `iot/v1.flows.json`，Broker 帳密保留。Pi 4 以 apt 安裝 mpv v0.40.0，播放端用 `GHOSTTOUCH_MUSIC_DRIVER=mpv`、`alsa/plughw:CARD=Headphones`、音量 80，log 在 Pi 4 `data/logs/music-01.log`。
+- 先以 simulation driver 送合成右鍵（短、長 4 s、短）：Pi 4 依序回報 play_pause → next_track → play_pause，長按放開時沒有再切換。換 mpv 後送一次合成短按，回報開始播放第 1 首。
+- 相機實按：`vision.button_preview --web 8081 --mqtt`，紀錄 `data/live-1210-2305.jsonl`（約 4 分鐘）。right touch_down 14 次，Pi 4 回報 14 筆對應命令：12 次 play_pause、2 次 next_track（按住 3.86 s、4.02 s；按住 2.00 s 那次正確地只切換播放／暫停）。3 首依序切換。操作者聽音響確認「完全 OK」。
+- 左鍵：紀錄有 2 次 left touch_down（操作者記得按一下）；light-01 當時未啟動，馬達沒有動作。
+- 限制：未錄影，延遲沒有量；mpv 播放狀態以程式回報為準，出聲由操作者耳聽確認。操作者反映按鈕範圍太小、「好容易沒按到」。
+
 ## 單次測試模板
 
 - 日期／操作者／commit：

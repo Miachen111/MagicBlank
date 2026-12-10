@@ -128,7 +128,7 @@
 python tools/check_contract.py
 python tools/simulate_touch.py
 python -m unittest discover -s tools -p 'test_*.py' -v
-node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs
+node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs dashboard/demo-logic.test.mjs
 ```
 
 ### Windows 本機 s1 握手＋v2 觸控端到端自動驗收（需先啟動 Broker 與已匯入 `iot/v1.flows.json` 的 Node-RED）

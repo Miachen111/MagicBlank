@@ -37,7 +37,7 @@ def load_layout(path: Path, camera_ids, shape: ZoneShape = ZoneShape()) -> Zones
     layout = json.loads(path.read_text(encoding="utf-8"))
     if layout["camera_ids"] != camera_ids or layout["size"] != list(SIZE):
         raise ValueError("按鈕設定與目前相機或解析度不符，請重新採樣")
-    return Zones(layout["centers"], SIZE, shape, layout.get("gap_center"))
+    return Zones(layout["centers"], SIZE, shape, layout.get("gap_line"))
 
 
 def zone_shape_from_args(args) -> ZoneShape:
@@ -47,31 +47,53 @@ def zone_shape_from_args(args) -> ZoneShape:
 
 def add_zone_arguments(parser):
     parser.add_argument("--zone-shape", choices=("band", "circle"), default="band",
-                        help="band：左鍵｜中間空白帶｜右鍵三段長方形（預設）；circle：原本的圓形按鈕")
+                        help="band：以中間線分成左鍵｜空白帶｜右鍵（預設）；circle：原本的圓形按鈕")
     defaults = ZoneShape()
-    parser.add_argument("--zone-gap", type=float, default=defaults.gap, help="中間空白帶寬，單位為兩鍵中心距離")
+    parser.add_argument("--zone-gap", type=float, default=defaults.gap,
+                        help="中間空白帶寬，單位為兩鍵中心的水平距離")
     parser.add_argument("--zone-outer", type=float, default=defaults.outer,
                         help="每鍵往外延伸到中心外多遠（同單位；預設 inf＝到畫面邊界）")
     parser.add_argument("--zone-half-height", type=float, default=defaults.half_height,
-                        help="垂直兩鍵連線方向上下各多遠（同單位；預設 inf＝到畫面邊界）")
+                        help="離兩鍵中心連線上下各多遠，單位為兩鍵中心距離（預設 inf＝到畫面邊界）")
 
 
-def teach_gap(report_path: Path, layout_path: Path, camera_ids):
-    """以在實體中間線上碰桌的 check_arm_view 報告，設定中間空白帶中心（寫回按鈕設定檔）。"""
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    if report.get("capture_error"):
-        raise ValueError(f"{report_path} 擷取失敗：{report['capture_error']}")
-    tips = report_tips(report)
-    if len(tips) < 3:
-        raise ValueError("中間線至少需要三對雙眼指尖")
+def fit_gap_line(points_by_eye):
+    """每眼的中間線點（原圖像素）→ 每眼兩點表示的直線。一點為垂直線，兩點以上以 x = a·y + b 最小平方擬合。"""
+    lines = []
+    for points in points_by_eye:
+        pts = np.asarray(points, dtype=float)
+        if len(pts) == 1:
+            x, y = pts[0]
+            lines.append([[x, y], [x, y + 1.0]])
+            continue
+        ys = pts[:, 1]
+        if ys.max() - ys.min() < 20:
+            raise ValueError("中間線兩端在畫面上的上下距離太近（< 20 px），請在中間線的前、後兩端各碰一次")
+        a, b = np.polyfit(ys, pts[:, 0], 1)
+        lines.append([[a * ys.min() + b, ys.min()], [a * ys.max() + b, ys.max()]])
+    return lines
+
+
+def teach_gap(report_paths, layout_path: Path, camera_ids):
+    """以在實體中間線上碰桌的 check_arm_view 報告（建議前、後端各一份）設定中間線，寫回按鈕設定檔。"""
+    points = [[], []]
+    for path in report_paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("capture_error"):
+            raise ValueError(f"{path} 擷取失敗：{report['capture_error']}")
+        tips = report_tips(report)
+        if len(tips) < 3:
+            raise ValueError(f"{path} 雙眼指尖少於三對")
+        for eye in (0, 1):
+            points[eye].append(np.median([(t.left, t.right)[eye] for t in tips], axis=0))
+    line = fit_gap_line(points)
     zones = load_layout(layout_path, camera_ids, ZoneShape(kind="circle"))
-    centers = [float(np.median([zones.along(eye, (t.left, t.right)[eye]) for t in tips])) for eye in (0, 1)]
-    if not all(0.1 < c < 0.9 for c in centers):
-        raise ValueError(f"中間線位置 {centers} 太靠近按鈕中心，請確認是在兩鍵之間碰桌")
+    Zones(zones.centers, SIZE, ZoneShape(), line)  # 檢查中間線位於兩鍵之間、預設空白帶不蓋到按鈕中心
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
-    layout["gap_center"], layout["gap_source"] = centers, str(report_path)
+    layout.pop("gap_center", None)
+    layout["gap_line"], layout["gap_sources"] = line, [str(p) for p in report_paths]
     layout_path.write_text(json.dumps(layout, indent=2), encoding="utf-8")
-    print(json.dumps(dict(layout=str(layout_path), gap_center=[round(c, 3) for c in centers])))
+    print(json.dumps(dict(layout=str(layout_path), gap_line=np.round(line, 1).tolist())))
 
 
 def teach_layout(reports, out: Path, camera_ids, force: bool):
@@ -165,8 +187,8 @@ def main():
     parser.add_argument("--teach", nargs=2, type=Path, metavar=("LEFT_REPORT", "RIGHT_REPORT"),
                         help="以左、右鍵碰桌的 check_arm_view report.json 建立按鈕設定")
     parser.add_argument("--force", action="store_true", help="--teach 時覆寫既有設定")
-    parser.add_argument("--teach-gap", type=Path, metavar="MIDDLE_REPORT",
-                        help="在實體中間線上碰桌的 check_arm_view 報告；設定中間空白帶的位置")
+    parser.add_argument("--teach-gap", type=Path, nargs="+", metavar="MIDDLE_REPORT",
+                        help="在實體中間線上碰桌的 check_arm_view 報告（建議前、後端各一份）；以它們設定中間線")
     add_zone_arguments(parser)
     parser.add_argument("--layout", type=Path, default=DEFAULT_LAYOUT)
     parser.add_argument("--table", type=Path, default=TABLE_PATH, help="table_disparity 擬合結果")
@@ -218,7 +240,7 @@ def main():
                           layout=str(args.layout),
                           zone_shape={k: (str(v) if isinstance(v, float) and math.isinf(v) else v)
                                       for k, v in vars(zones.shape).items()},
-                          gap_center=zones.gap_center.tolist())), flush=True)
+                          gap_line=zones.gap_line.tolist())), flush=True)
 
     from .hand_tracker import HandTracker
     with ExitStack() as stack:

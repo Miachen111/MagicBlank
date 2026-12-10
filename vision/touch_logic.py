@@ -16,14 +16,14 @@ BUTTONS = ("left", "right")
 
 @dataclass(frozen=True)
 class ZoneShape:
-    """選區形狀；長度都以「該眼兩鍵中心距離 D」為單位，換相機距離時不必改數字。
+    """選區形狀；長度都以「該眼兩鍵中心距離」為單位，換相機距離時不必改數字。
 
-    circle：每鍵一個半徑 radius·D 的圓（2026-12-09 原設計，radius 預設 0.25）。
-    band：沿兩鍵中心連線切成「左鍵｜中間空白帶｜右鍵」三段，左右兩段為長方形：
-      中間空白帶寬 gap·D，中心在 Zones 的 gap_center（未教中間線時為兩鍵中點）；
-      每鍵向外延伸到中心外 outer·D；垂直連線方向上下各 half_height·D。
-      outer、half_height 預設為無限大＝延伸到畫面邊界（2026-12-10 操作者決定：
-      空白帶兩側全部算按鍵，展示時只需避免點在正中間）。
+    circle：每鍵一個半徑 radius·D 的圓（2026-12-09 原設計，radius 預設 0.25；D＝兩鍵中心距離）。
+    band：以一條「中間線」把畫面分成「左鍵｜中間空白帶｜右鍵」。中間線預設為兩鍵中點的
+      畫面垂直線；用 --teach-gap 在實體中間線的前、後端各碰一次，改成那條線在畫面上的實際角度。
+      空白帶寬 gap、每鍵往外延伸 outer 都以兩鍵中心的水平距離 dx 為單位，沿水平方向量；
+      half_height 為離兩鍵中心連線的垂直距離（單位 D）。outer、half_height 預設無限大＝
+      延伸到畫面邊界（2026-12-10 操作者決定：空白帶兩側全部算按鍵）。
     """
 
     kind: str = "band"
@@ -46,9 +46,9 @@ class ZoneShape:
 
 
 class Zones:
-    """每眼各有 left／right 兩個選區（圓形或三段長方形）；兩眼都落在同一鍵才算命中。"""
+    """每眼各有 left／right 兩個選區（圓形或以中間線分隔的兩側）；兩眼都落在同一鍵才算命中。"""
 
-    def __init__(self, centers, image_size, shape: ZoneShape = ZoneShape(), gap_center=None):
+    def __init__(self, centers, image_size, shape: ZoneShape = ZoneShape(), gap_line=None):
         # centers[eye][button] = (x, y)；eye 0 為左眼、1 為右眼。
         self.centers = np.asarray(centers, dtype=float)
         self.image_size = tuple(image_size)
@@ -59,37 +59,51 @@ class Zones:
             raise ValueError("按鈕中心超出影像")
         self.axis = self.centers[:, 1] - self.centers[:, 0]  # 每眼由左鍵中心指向右鍵中心
         self.spacing = np.linalg.norm(self.axis, axis=1)
-        if np.any(self.spacing < 4):
-            raise ValueError("兩鍵中心無法分辨")
+        if np.any(self.spacing < 4) or np.any(self.axis[:, 0] < 4):
+            raise ValueError("兩鍵中心無法分辨，或右鍵不在左鍵右邊")
         self.radius = self.spacing * shape.radius  # 圓形模式的每眼半徑（像素）
-        # 中間空白帶中心在連線上的位置（0＝左鍵中心、1＝右鍵中心），每眼一個值。
-        self.gap_center = np.full(2, 0.5) if gap_center is None else np.asarray(gap_center, dtype=float)
-        if self.gap_center.shape != (2,) or not np.isfinite(self.gap_center).all():
-            raise ValueError("中間線位置格式錯誤")
-        if shape.kind == "band" and (np.any(self.gap_center - shape.gap / 2 <= 0)
-                                     or np.any(self.gap_center + shape.gap / 2 >= 1)):
-            raise ValueError("中間空白帶蓋到按鈕中心；請縮小空白帶寬或重新教中間線")
+        # 中間線：每眼兩點 (x, y)。預設為兩鍵中點的垂直線。
+        if gap_line is None:
+            mid = self.centers.mean(axis=1)
+            gap_line = [[m, m + (0.0, 1.0)] for m in mid]
+        self.gap_line = np.asarray(gap_line, dtype=float)
+        if self.gap_line.shape != (2, 2, 2) or not np.isfinite(self.gap_line).all() \
+                or np.any(np.abs(self.gap_line[:, 1, 1] - self.gap_line[:, 0, 1]) < 1e-6):
+            raise ValueError("中間線格式錯誤（每眼兩點，且不可水平）")
+        if shape.kind == "band":
+            for eye in (0, 1):
+                if not (self.side(eye, self.centers[eye, 0]) < -shape.gap / 2
+                        and self.side(eye, self.centers[eye, 1]) > shape.gap / 2):
+                    raise ValueError("中間空白帶蓋到按鈕中心；請縮小空白帶寬或重新教中間線")
 
-    def along(self, eye: int, tip) -> float:
-        """指尖投影在兩鍵中心連線上的位置：0＝左鍵中心，1＝右鍵中心。"""
+    def _line_x(self, eye: int, y: float) -> float:
+        (x1, y1), (x2, y2) = self.gap_line[eye]
+        return x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+
+    def side(self, eye: int, tip) -> float:
+        """指尖在中間線的哪一側、多遠：水平距離除以兩鍵中心的水平距離；負＝左、正＝右。"""
+        x, y = float(tip[0]), float(tip[1])
+        return (x - self._line_x(eye, y)) / self.axis[eye, 0]
+
+    def _across(self, eye: int, tip) -> float:
+        """指尖離兩鍵中心連線的垂直距離（單位：兩鍵中心距離）。"""
         offset = np.asarray(tip, dtype=float) - self.centers[eye, 0]
-        return float(offset @ self.axis[eye]) / self.spacing[eye] ** 2
+        u = self.axis[eye]
+        return abs(float(offset[1] - offset[0] / u[0] * u[1])) / self.spacing[eye]
 
     def _eye_zone(self, eye: int, tip) -> str | None:
-        offset = np.asarray(tip, dtype=float) - self.centers[eye, 0]
         if self.shape.kind == "circle":
             for i, name in enumerate(BUTTONS):
                 if np.linalg.norm(np.asarray(tip, dtype=float) - self.centers[eye, i]) <= self.radius[eye]:
                     return name
             return None
-        along = self.along(eye, tip)
-        across = abs(float(offset[0] * self.axis[eye, 1] - offset[1] * self.axis[eye, 0])) / self.spacing[eye] ** 2
-        s, mid = self.shape, self.gap_center[eye]
-        if across > s.half_height:
+        s = self.shape
+        if self._across(eye, tip) > s.half_height:
             return None
-        if -s.outer <= along < mid - s.gap / 2:
+        side = self.side(eye, tip)
+        if -(0.5 + s.outer) <= side < -s.gap / 2:
             return "left"
-        if mid + s.gap / 2 < along <= 1 + s.outer:
+        if s.gap / 2 < side <= 0.5 + s.outer:
             return "right"
         return None
 
@@ -101,15 +115,25 @@ class Zones:
         return names.pop() if len(names) == 1 and None not in names else "outside"
 
     def outlines(self, eye: int) -> list[np.ndarray]:
-        """band 模式每鍵的四個角點（原圖像素），供預覽畫框；無限延伸時以遠超出畫面的點代替。"""
-        s, c0, u = self.shape, self.centers[eye, 0], self.axis[eye]
-        far = 4 * max(self.image_size) / self.spacing[eye]
-        outer, half = min(s.outer, far), min(s.half_height, far)
-        n = np.array([-u[1], u[0]])  # 與連線垂直，長度同 D
-        mid = self.gap_center[eye]
-        spans = ((-outer, mid - s.gap / 2), (mid + s.gap / 2, 1 + outer))
-        return [np.array([c0 + a * u + h * n for a, h in ((lo, -half), (hi, -half), (hi, half), (lo, half))])
-                for lo, hi in spans]
+        """band 模式每鍵的四個角點（原圖像素），供預覽畫框。
+
+        上下邊為水平線（half_height 有限時為近似）；無限延伸時以遠超出畫面的點代替。
+        """
+        s, dx = self.shape, self.axis[eye, 0]
+        far = 4 * max(self.image_size)
+        outer = min((0.5 + s.outer) * dx, far)
+        half = min(s.half_height * self.spacing[eye], far)
+        top, bottom = self.centers[eye, :, 1].min() - half, self.centers[eye, :, 1].max() + half
+        boxes = []
+        for sign in (-1, 1):  # 左鍵、右鍵
+            inner = sign * s.gap / 2 * dx
+            pts = []
+            for y in (top, bottom):
+                x = self._line_x(eye, y)
+                pts.append(((x + inner, y), (x + sign * outer, y)))
+            (a, b), (c, d) = pts
+            boxes.append(np.array([b, a, c, d] if sign < 0 else [a, b, d, c]))
+        return boxes
 
     @classmethod
     def teach(cls, samples_by_button, image_size) -> "Zones":
@@ -138,7 +162,7 @@ class TouchConfig:
     enter_px: float = 15.0
     exit_px: float = 30.0
     below_px: float = -25.0
-    press_ms: float = 100.0
+    press_ms: float = 50.0  # 12/11 由 100 改 50：約 12 幀／秒時 100 ms 需連續 3 幀，快點常停在候選
     release_ms: float = 80.0
     lost_tolerance_ms: float = 200.0
 

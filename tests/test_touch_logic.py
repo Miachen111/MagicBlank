@@ -41,48 +41,70 @@ class ZoneTests(unittest.TestCase):
         self.assertEqual(self.zones.classify(tips), "outside")  # 預設空白帶 0.25～0.75
         self.assertEqual(Zones(self.zones.centers, SIZE, ZoneShape(gap=0.3)).classify(tips), "left")
 
-    def _at(self, along, across=0.0):
+    def _at(self, frac, dy=0.0):
+        """每眼：x 在左鍵中心往右 frac 個兩鍵水平距離、y 在兩鍵連線上再往下 dy 像素。"""
         tips = []
         for eye in (0, 1):
             c0, u = self.zones.centers[eye, 0], self.zones.axis[eye]
-            tips.append(tuple(c0 + along * u + across * np.array([-u[1], u[0]])))
+            tips.append(tuple(c0 + frac * u + np.array([0.0, dy])))
         return tips
 
     def test_band_default_reaches_frame_edges(self):
-        for along, across, expected in (
-            (-2.0, 0.0, "left"), (0.2, 1.5, "left"), (0.5, 0.0, "outside"), (0.74, 0.0, "outside"),
-            (0.8, -1.5, "right"), (2.5, 0.0, "right"),
+        for frac, dy, expected in (
+            (-2.0, 0.0, "left"), (0.2, 400, "left"), (0.5, 0.0, "outside"), (0.74, -300, "outside"),
+            (0.8, -400, "right"), (2.5, 0.0, "right"),
         ):
-            self.assertEqual(self.zones.classify(self._at(along, across)), expected, (along, across))
+            self.assertEqual(self.zones.classify(self._at(frac, dy)), expected, (frac, dy))
 
     def test_band_limited_regions(self):
         limited = Zones(self.zones.centers, SIZE, ZoneShape(gap=0.3, outer=0.5, half_height=0.5))
-        def at(along, across=0.0):
-            # 每眼以兩鍵中心連線為軸，along 沿連線、across 垂直連線（單位：兩鍵中心距離）。
-            tips = []
-            for eye in (0, 1):
-                c0, u = self.zones.centers[eye, 0], self.zones.axis[eye]
-                tips.append(tuple(c0 + along * u + across * np.array([-u[1], u[0]])))
-            return tips
-        for along, across, expected in (
-            (-0.45, 0.0, "left"), (0.30, 0.45, "left"), (0.5, 0.0, "outside"),   # 中間空白帶
-            (0.70, -0.45, "right"), (1.45, 0.0, "right"),
-            (-0.6, 0.0, "outside"), (1.6, 0.0, "outside"), (0.0, 0.6, "outside"),
+        for frac, dy, expected in (
+            (-0.45, 0.0, "left"), (0.30, 100, "left"), (0.5, 0.0, "outside"),
+            (0.70, -100, "right"), (1.45, 0.0, "right"),
+            (-0.6, 0.0, "outside"), (1.6, 0.0, "outside"), (0.0, 200, "outside"),
         ):
-            self.assertEqual(limited.classify(at(along, across)), expected, (along, across))
+            self.assertEqual(limited.classify(self._at(frac, dy)), expected, (frac, dy))
+
+    def test_default_middle_line_is_vertical(self):
+        # 兩鍵中間（x 比例 0.4）但在畫面上比連線低很多的碰桌，仍在空白帶，不會被斜邊劃到右鍵。
+        self.assertEqual(self.zones.classify(self._at(0.4, 350)), "outside")
+        for eye in (0, 1):
+            for corners in self.zones.outlines(eye):
+                self.assertAlmostEqual(corners[0][0], corners[3][0])
+                self.assertAlmostEqual(corners[1][0], corners[2][0])
 
     def test_band_eyes_must_agree(self):
         left_eye_left = (753, 249)
         right_eye_right = (832, 404)
         self.assertEqual(self.zones.classify([left_eye_left, right_eye_right]), "outside")
 
-    def test_taught_gap_center_moves_middle_band(self):
-        moved = Zones(self.zones.centers, SIZE, ZoneShape(), gap_center=[0.7, 0.7])
-        tips = self._at(0.9)
-        self.assertEqual(self.zones.classify(tips), "right")  # 預設中間帶 0.25～0.75，0.9 屬右鍵
-        self.assertEqual(moved.classify(tips), "outside")     # 中間線教在 0.7 後，0.9 是空白帶
-        with self.assertRaises(ValueError):                   # 空白帶不能蓋到按鈕中心
-            Zones(self.zones.centers, SIZE, ZoneShape(gap=0.5), gap_center=[0.2, 0.5])
+    def test_taught_slanted_middle_line(self):
+        # 中間線在畫面上往右下斜：上端 x 比例 0.3、下端 0.7（每眼各自以兩點表示）。
+        line = []
+        for eye in (0, 1):
+            c0, u = self.zones.centers[eye, 0], self.zones.axis[eye]
+            top, bottom = c0 + 0.3 * u + (0, -300), c0 + 0.7 * u + (0, 300)
+            line.append([top.tolist(), bottom.tolist()])
+        slanted = Zones(self.zones.centers, SIZE, ZoneShape(gap=0.3), line)
+        # 上方 x 比例 0.55：垂直中間線算空白帶，斜線下它已在線的右側很遠 → 右鍵。
+        self.assertEqual(Zones(self.zones.centers, SIZE, ZoneShape(gap=0.3)).classify(self._at(0.55, -300)), "outside")
+        self.assertEqual(slanted.classify(self._at(0.55, -300)), "right")
+        # 下方 x 比例 0.4：垂直中間線算空白帶；斜線下它在線的左側 → 左鍵。
+        self.assertEqual(slanted.classify(self._at(0.4, 300)), "left")
+        with self.assertRaises(ValueError):  # 中間線不能是水平線
+            Zones(self.zones.centers, SIZE, ZoneShape(), [[[700, 300], [900, 300]]] * 2)
+        with self.assertRaises(ValueError):  # 空白帶不能蓋到按鈕中心
+            Zones(self.zones.centers, SIZE, ZoneShape(gap=0.5), [[[780, 0], [780, 1]], [[560, 0], [560, 1]]])
+
+    def test_fit_gap_line(self):
+        from vision.button_preview import fit_gap_line
+        one = fit_gap_line([[(900, 300)], [(670, 350)]])
+        self.assertEqual(one[0][0][0], one[0][1][0])  # 一點 → 垂直線
+        two = fit_gap_line([[(880, 200), (940, 500)], [(650, 250), (700, 550)]])
+        self.assertAlmostEqual(two[0][0][0], 880)
+        self.assertAlmostEqual(two[0][1][0], 940)
+        with self.assertRaises(ValueError):
+            fit_gap_line([[(880, 300), (940, 305)], [(650, 350), (700, 352)]])
 
     def test_band_outlines_match_classification(self):
         for eye in (0, 1):
@@ -166,6 +188,11 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(self.run_frames("left", TOUCH, 150), [("touch_down", "left", 1)])
         self.assertEqual(self.run_frames("left", TOUCH, 2000), [])  # 長按不重送
         self.assertEqual(self.run_frames("left", HOVER3, 200), [("touch_up", "left", 1)])
+
+    def test_two_frames_at_12_fps_press(self):
+        # 實測約 82 ms 一幀；press_ms 50 時連續兩幀貼桌即確認（100 ms 時要三幀）。
+        self.arm()
+        self.assertEqual(self.run_frames("left", TOUCH, 2 * 82, frame_ms=82), [("touch_down", "left", 1)])
 
     def test_hover_does_not_press(self):
         self.arm()

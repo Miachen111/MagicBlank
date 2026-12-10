@@ -21,22 +21,24 @@ class ZoneShape:
     circle：每鍵一個半徑 radius·D 的圓（2026-12-09 原設計，radius 預設 0.25）。
     band：沿兩鍵中心連線切成「左鍵｜中間空白帶｜右鍵」三段，左右兩段為長方形：
       中間空白帶寬 gap·D，中心在 Zones 的 gap_center（未教中間線時為兩鍵中點）；
-      每鍵向外延伸到中心外 outer·D；
-      垂直連線方向上下各 half_height·D。
+      每鍵向外延伸到中心外 outer·D；垂直連線方向上下各 half_height·D。
+      outer、half_height 預設為無限大＝延伸到畫面邊界（2026-12-10 操作者決定：
+      空白帶兩側全部算按鍵，展示時只需避免點在正中間）。
     """
 
     kind: str = "band"
     radius: float = 0.25
-    gap: float = 0.3
-    outer: float = 0.5
-    half_height: float = 0.5
+    gap: float = 0.5
+    outer: float = math.inf
+    half_height: float = math.inf
 
     def __post_init__(self):
         if self.kind not in ("circle", "band"):
             raise ValueError("選區形狀只能是 circle 或 band")
-        values = (self.radius, self.gap, self.outer, self.half_height)
-        if not all(math.isfinite(v) and v >= 0 for v in values):
-            raise ValueError("選區參數必須是非負有限數")
+        if not all(math.isfinite(v) and v >= 0 for v in (self.radius, self.gap)):
+            raise ValueError("圓形半徑與空白帶寬必須是非負有限數")
+        if not all(not math.isnan(v) and v >= 0 for v in (self.outer, self.half_height)):
+            raise ValueError("延伸範圍必須是非負數（inf＝到畫面邊界）")
         if self.kind == "circle" and not 0 < self.radius < 0.5:
             raise ValueError("圓形半徑需介於 0 與 0.5 之間，兩圓才不會重疊")
         if self.kind == "band" and (self.gap >= 1 or self.half_height <= 0):
@@ -99,13 +101,14 @@ class Zones:
         return names.pop() if len(names) == 1 and None not in names else "outside"
 
     def outlines(self, eye: int) -> list[np.ndarray]:
-        """band 模式每鍵的四個角點（原圖像素），供預覽畫框。"""
+        """band 模式每鍵的四個角點（原圖像素），供預覽畫框；無限延伸時以遠超出畫面的點代替。"""
         s, c0, u = self.shape, self.centers[eye, 0], self.axis[eye]
+        far = 4 * max(self.image_size) / self.spacing[eye]
+        outer, half = min(s.outer, far), min(s.half_height, far)
         n = np.array([-u[1], u[0]])  # 與連線垂直，長度同 D
         mid = self.gap_center[eye]
-        spans = ((-s.outer, mid - s.gap / 2), (mid + s.gap / 2, 1 + s.outer))
-        return [np.array([c0 + a * u + h * n for a, h in ((lo, -s.half_height), (hi, -s.half_height),
-                                                          (hi, s.half_height), (lo, s.half_height))])
+        spans = ((-outer, mid - s.gap / 2), (mid + s.gap / 2, 1 + outer))
+        return [np.array([c0 + a * u + h * n for a, h in ((lo, -half), (hi, -half), (hi, half), (lo, half))])
                 for lo, hi in spans]
 
     @classmethod

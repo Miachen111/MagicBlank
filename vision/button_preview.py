@@ -9,6 +9,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -47,9 +48,12 @@ def zone_shape_from_args(args) -> ZoneShape:
 def add_zone_arguments(parser):
     parser.add_argument("--zone-shape", choices=("band", "circle"), default="band",
                         help="band：左鍵｜中間空白帶｜右鍵三段長方形（預設）；circle：原本的圓形按鈕")
-    parser.add_argument("--zone-gap", type=float, default=0.3, help="中間空白帶寬，單位為兩鍵中心距離")
-    parser.add_argument("--zone-outer", type=float, default=0.5, help="每鍵往外延伸到中心外多遠（同單位）")
-    parser.add_argument("--zone-half-height", type=float, default=0.5, help="垂直兩鍵連線方向上下各多遠（同單位）")
+    defaults = ZoneShape()
+    parser.add_argument("--zone-gap", type=float, default=defaults.gap, help="中間空白帶寬，單位為兩鍵中心距離")
+    parser.add_argument("--zone-outer", type=float, default=defaults.outer,
+                        help="每鍵往外延伸到中心外多遠（同單位；預設 inf＝到畫面邊界）")
+    parser.add_argument("--zone-half-height", type=float, default=defaults.half_height,
+                        help="垂直兩鍵連線方向上下各多遠（同單位；預設 inf＝到畫面邊界）")
 
 
 def teach_gap(report_path: Path, layout_path: Path, camera_ids):
@@ -211,7 +215,9 @@ def main():
     history = deque(maxlen=HISTORY)
     print(json.dumps(dict(kind="config", session_id=session_id, touch=vars(config),
                           max_dy_deviation=args.max_dy_deviation, table=str(args.table),
-                          layout=str(args.layout), zone_shape=vars(zones.shape),
+                          layout=str(args.layout),
+                          zone_shape={k: (str(v) if isinstance(v, float) and math.isinf(v) else v)
+                                      for k, v in vars(zones.shape).items()},
                           gap_center=zones.gap_center.tolist())), flush=True)
 
     from .hand_tracker import HandTracker

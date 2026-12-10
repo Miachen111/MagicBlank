@@ -262,7 +262,8 @@ def main():
                         valid=step.valid, height_px=info["height_px"],
                         x=None if tips[0] is None else tips[0][0] / SIZE[0],
                         y=None if tips[0] is None else tips[0][1] / SIZE[1],
-                        enter_px=config.enter_px, exit_px=config.exit_px))
+                        enter_px=config.enter_px, exit_px=config.exit_px,
+                        mqtt=None if publisher is None else publisher.status))
                 else:
                     cv2.imshow("MagicBlank vision buttons", view)
                     if cv2.waitKey(1) & 255 in (27, ord("q")):

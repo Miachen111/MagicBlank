@@ -117,7 +117,7 @@ python tools/simulate_touch.py
 python -m unittest discover -s tools -p "test_*.py" -v
 
 # 2. Node.js IoT 與控制台邏輯測試（需 Node.js >= 22.9）
-node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/mock-device.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs
+node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/mock-device.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs dashboard/demo-logic.test.mjs
 ```
 
 `simulate_touch.py` 會輸出四筆 `schema_version=2`、`source=simulated` 的模擬 JSON 事件（`hover`、`touch_down`、`touch_up`、`tracking_lost`），不連接 MQTT 或操作 GPIO。

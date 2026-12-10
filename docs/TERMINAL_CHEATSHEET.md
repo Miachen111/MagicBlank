@@ -29,8 +29,8 @@
 | **終端機 1** | MQTT Broker（Mosquitto） | 郵局中繼站（`127.0.0.1:1883`），幫所有程式互傳 MQTT 訊息 | `& '.\data\local-tools\mosquitto-2.1.4\mosquitto.exe' -c '.\iot\local\mosquitto.conf' -v` | **要**（最先開、一直開著） |
 | **終端機 2** | Node-RED | 流程大腦（<http://127.0.0.1:1880/>），負責握手、去重、按鈕映射與回報逾時 | `npm.cmd --prefix iot/local run node-red` | **要** |
 | **終端機 3A** | 模擬 LED（網頁練習用） | 接 `ghosttouch/test/desk-01/*`，給網頁控制台與練習分頁用 | `npm.cmd --prefix iot/local run mock-device -- --follow-simulated-sessions` | 測網頁控制台時**要** |
-| **終端機 3B** | v1 模擬 LED（正式握手用） | 接 `ghosttouch/v1/desk-01/*`，給 `iot/v1.flows.json` 正式握手用 | `npm.cmd --prefix iot/local run v1-device` | 測正式 v1 時**要** |
-| **終端機 3C** | v1 模擬電燈開關（選用） | 接 `ghosttouch/v1/light-01/*`，模擬 Pi 4 MG996R 執行端 | `npm.cmd --prefix iot/local run v1-light-device` | 測雙機 `light-01` 時才開 |
+| **終端機 3B** | v1 模擬 LED（選用） | 接 `ghosttouch/v1/desk-01/*`，模擬 Pi 5 LED 執行端 | `npm.cmd --prefix iot/local run v1-device` | 測 `desk-01` LED 時才開 |
+| **終端機 3C** | v1 模擬電燈開關（正式握手用） | 接 `ghosttouch/v1/light-01/*`，給 `iot/v1.flows.json` 與 `v1-session-check` 驗收用 | `npm.cmd --prefix iot/local run v1-light-device` | 測正式 v1／v2 握手時**要** |
 | **終端機 4** | 網頁控制台伺服器 | 提供 <http://127.0.0.1:8000/dashboard/> 網頁（不能直接雙擊 HTML） | `python -m http.server 8000 --bind 127.0.0.1` | 開網頁控制台時**要** |
 | **終端機 5** | 一次性測試指令 | 送模擬事件或跑自動驗收，**跑完會自動結束** | 見下方「常用一次性測試指令」 | **不用**（用完就回提示字元） |
 
@@ -67,9 +67,9 @@ python -m http.server 8000 --bind 127.0.0.1
 
 ---
 
-### 情境 B：驗證正式 v1 三步 Session 握手（`iot/v1.flows.json`）
+### 情境 B：驗證正式 s1 三步 Session 握手＋v2 觸控（`iot/v1.flows.json`）
 
-開 **3 個常駐終端機**（若要同時測 Pi 4 `light-01` 可多開 3C），依序貼上並保持開啟：
+開 **3 個常駐終端機**（若要同時測 Pi 5 `desk-01` LED 可多開 3B），依序貼上並保持開啟：
 
 **終端機 1（MQTT Broker）**
 ```powershell
@@ -81,14 +81,14 @@ python -m http.server 8000 --bind 127.0.0.1
 npm.cmd --prefix iot/local run node-red
 ```
 
-**終端機 3B（Pi 5 `desk-01` v1 模擬 LED 執行端）**
-```powershell
-npm.cmd --prefix iot/local run v1-device
-```
-
-**終端機 3C（選用：Pi 4 `light-01` v1 模擬電燈執行端）**
+**終端機 3C（Pi 4 `light-01` v1 模擬電燈執行端，`v1-session-check` 必開）**
 ```powershell
 npm.cmd --prefix iot/local run v1-light-device
+```
+
+**終端機 3B（選用：Pi 5 `desk-01` v1 模擬 LED 執行端）**
+```powershell
+npm.cmd --prefix iot/local run v1-device
 ```
 
 - 首次使用先開 <http://127.0.0.1:1880/> → `Ctrl + I` 匯入 `iot/v1.flows.json` 到「新流程」→ 按右上角 **Deploy**，確認左側 MQTT 節點都變綠色 `connected`。
@@ -96,7 +96,7 @@ npm.cmd --prefix iot/local run v1-light-device
   ```powershell
   npm.cmd --prefix iot/local run v1-session-check
   ```
-  看到 `PASS: 7/7 v1 session handshake checks.` 即通過。
+  看到 `PASS: 7/7 s1 handshake + v2 touch checks.` 即通過。
 
 ---
 
@@ -106,18 +106,20 @@ npm.cmd --prefix iot/local run v1-light-device
 # 確認 Broker 有沒有通
 npm.cmd --prefix iot/local run mqtt-check
 
-# 送四筆模擬觸控事件（預設點 LED 開；可換成 led_off / servo_preset 或加 --duplicate-down）
+# 送 v2 模擬觸控事件（預設依 shared/events.example.json；可用 --zone left|right 或 --duplicate-down）
 npm.cmd --prefix iot/local run publish-events
-npm.cmd --prefix iot/local run publish-events -- --button led_off
+npm.cmd --prefix iot/local run publish-events -- --zone left
+npm.cmd --prefix iot/local run publish-events -- --zone right
 npm.cmd --prefix iot/local run publish-events -- --duplicate-down
-npm.cmd --prefix iot/local run publish-events -- --button servo_preset
 
-# 跑 v1 正式三步握手 7 項自動驗收（需先開終端機 1、2、3B）
+# 跑 s1 握手＋v2 觸控 7 項自動驗收（需先開終端機 1、2、3C）
 npm.cmd --prefix iot/local run v1-session-check
 
 # 離線檢查協定與全部單元測試（不需要開 Broker 或 Node-RED）
 python tools/check_contract.py
-node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs
+python -m unittest discover -s tools -p "test_*.py" -v
+python -m unittest tests/test_mqtt_publisher.py tests/test_pan_tilt.py -v
+node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs dashboard/demo-logic.test.mjs
 ```
 
 ---

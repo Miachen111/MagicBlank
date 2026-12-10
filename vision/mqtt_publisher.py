@@ -2,7 +2,7 @@
 
 - 每次（重新）連線都產生新 session_id，先訂閱 ready 再送 hello，收到相符 ready 後送 ack 才啟用。
 - 未啟用、斷線中一律不送觸控，也不排隊補送；重連不重播舊事件。
-- 啟用後第一筆一定是 hover。touch_up／tracking_lost 只引用本 session 已送出的 touch_down，
+- 啟用後（含 tracking_lost 恢復後）第一筆一定是 hover。touch_up／tracking_lost 只引用本 session 已送出的 touch_down，
   連線前就開始的按壓在新 session 中不會產生任何按鍵動作。
 - hover 依間隔節流；touch_down／touch_up／tracking_lost 不節流。
 所有訊息 QoS 1、retain=false。
@@ -151,7 +151,7 @@ class TouchPublisher:
             event = step.event
             if event == "touch_down":
                 if not self._sent_hover:
-                    return None  # 啟用後須先送 hover
+                    return None  # 啟用或追蹤恢復後須先送 hover
                 self._open_press = step.press_id
                 return self._send_touch("touch_down", step.zone, step.press_id, left_tip, height_px)
             if event == "touch_up":
@@ -165,6 +165,7 @@ class TouchPublisher:
                     return None
                 cancelled = self._open_press if step.press_id == self._open_press else None
                 self._open_press = None
+                self._sent_hover = False
                 return self._send_touch("tracking_lost", None, cancelled, None, None)
             if left_tip is None or not step.valid:
                 return None

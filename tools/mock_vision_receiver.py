@@ -42,17 +42,25 @@ def main():
             payload = json.loads(message.payload)
         except ValueError:
             return log(kind="receiver", rejected="invalid json", topic=message.topic)
+        if not isinstance(payload, dict):
+            return log(kind="receiver", rejected="non-object json", topic=message.topic)
         if message.topic == f"{BASE}/session/hello":
+            sid = payload.get("session_id")
+            if (payload.get("schema_version") != 1 or payload.get("device_id") != DEVICE
+                    or payload.get("source") != "vision" or not isinstance(sid, str) or not sid.strip()):
+                return log(kind="receiver", rejected="invalid hello", session_id=sid)
             nonce = secrets.token_hex(8)
-            pending[payload.get("session_id")] = (nonce, time.monotonic())
+            pending[sid] = (nonce, time.monotonic())
             client.publish(f"{BASE}/session/ready", json.dumps({
-                "schema_version": 1, "device_id": DEVICE, "session_id": payload.get("session_id"),
-                "source": payload.get("source"), "handshake_nonce": nonce, "expires_in_ms": 5000,
+                "schema_version": 1, "device_id": DEVICE, "session_id": sid,
+                "source": "vision", "handshake_nonce": nonce, "expires_in_ms": 5000,
                 "timestamp_ms": int(time.time() * 1000)}), qos=1, retain=False)
-            log(kind="receiver", handshake="ready_sent", session_id=payload.get("session_id"))
+            log(kind="receiver", handshake="ready_sent", session_id=sid)
         elif message.topic == f"{BASE}/session/ack":
             entry = pending.pop(payload.get("session_id"), None)
-            if entry and entry[0] == payload.get("handshake_nonce") and time.monotonic() - entry[1] <= 5:
+            if (entry and payload.get("schema_version") == 1 and payload.get("device_id") == DEVICE
+                    and payload.get("source") == "vision" and entry[0] == payload.get("handshake_nonce")
+                    and time.monotonic() - entry[1] <= 5):
                 active.update(session=payload["session_id"], events=[])
                 log(kind="receiver", handshake="active", session_id=active["session"])
             else:

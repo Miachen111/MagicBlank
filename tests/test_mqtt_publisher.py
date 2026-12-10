@@ -3,13 +3,13 @@
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_contract import validate_event, validate_sequence  # noqa: E402
 
 from vision.mqtt_publisher import MqttSettings, TouchPublisher, load_env_file  # noqa: E402
-from vision.touch_logic import Step  # noqa: E402
 
 SIZE = (1640, 1232)
 TIP = (753.0, 249.0)
@@ -31,7 +31,7 @@ class FakeClient:
 
 
 def step(state, event=None, zone=None, press_id=None, valid=True):
-    return Step(state, event, zone, press_id, valid)
+    return SimpleNamespace(state=state, event=event, zone=zone, press_id=press_id, valid=valid)
 
 
 class PublisherTests(unittest.TestCase):
@@ -109,6 +109,20 @@ class PublisherTests(unittest.TestCase):
     def test_first_event_must_be_hover(self):
         self.activate()
         self.assertEqual(self.feed(step("pressed", "touch_down", "left", 1)), [])
+
+    def test_tracking_lost_requires_hover_before_next_touch_down(self):
+        self.activate()
+        # 即使距離上次 hover 未滿 hover_interval_ms，tracking_lost 後也須先送 hover 才允許 touch_down
+        sent = self.feed(
+            step("hover"),
+            step("need_release", "tracking_lost", valid=False),
+            step("pressed", "touch_down", "left", 1),
+            step("hover"),
+            step("pressed", "touch_down", "left", 2),
+            dt=0.01,
+        )
+        self.assertEqual(sent, ["hover", "tracking_lost", "hover", "touch_down"])
+        validate_sequence(self.client.touches())
 
     def test_reconnect_drops_old_press_and_starts_new_session(self):
         self.activate()

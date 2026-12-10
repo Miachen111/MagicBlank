@@ -31,6 +31,7 @@
 | **終端機 3A** | 模擬 LED（網頁練習用） | 接 `ghosttouch/test/desk-01/*`，給網頁控制台與練習分頁用 | `npm.cmd --prefix iot/local run mock-device -- --follow-simulated-sessions` | 測網頁控制台時**要** |
 | **終端機 3B** | v1 模擬 LED（選用） | 接 `ghosttouch/v1/desk-01/*`，模擬 Pi 5 LED 執行端 | `npm.cmd --prefix iot/local run v1-device` | 測 `desk-01` LED 時才開 |
 | **終端機 3C** | v1 模擬電燈開關（正式握手用） | 接 `ghosttouch/v1/light-01/*`，給 `iot/v1.flows.json` 與 `v1-session-check` 驗收用 | `npm.cmd --prefix iot/local run v1-light-device` | 測正式 v1／v2 握手時**要** |
+| **終端機 3D** | v1 模擬音樂播放端（選用） | 接 `ghosttouch/v1/music-01/*`，模擬 Pi 4 音響 `play_pause`／`next_track` | `npm.cmd --prefix iot/local run v1-music-device` | 測 `music-01` 播放路由時開 |
 | **終端機 4** | 網頁控制台伺服器 | 提供 <http://127.0.0.1:8000/dashboard/> 網頁（不能直接雙擊 HTML） | `python -m http.server 8000 --bind 127.0.0.1` | 開網頁控制台時**要** |
 | **終端機 5** | 一次性測試指令 | 送模擬事件或跑自動驗收，**跑完會自動結束** | 見下方「常用一次性測試指令」 | **不用**（用完就回提示字元） |
 
@@ -131,6 +132,7 @@ node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-de
 - 有 `READY: mock LED executor` → **終端機 3A（練習用模擬 LED）**
 - 有 `READY: v1 LED executor` → **終端機 3B（v1 模擬 LED）**
 - 有 `READY: v1 light-01 Servo executor` → **終端機 3C（v1 模擬電燈）**
+- 有 `READY: v1 music-01 audio executor` → **終端機 3D（v1 模擬音樂）**
 - 有 `Serving HTTP on 127.0.0.1 port 8000` → **終端機 4（網頁伺服器）**
 
 收工全部關閉：在各終端機按 **`Ctrl + C`**（若詢問 `終止批次工作 (Y/N)?` 就按 **`Y`**）。

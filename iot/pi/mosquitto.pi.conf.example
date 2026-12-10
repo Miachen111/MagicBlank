@@ -8,6 +8,7 @@
 #      sudo mosquitto_passwd /etc/mosquitto/passwd nodered
 #      sudo mosquitto_passwd /etc/mosquitto/passwd desk01
 #      sudo mosquitto_passwd /etc/mosquitto/passwd light01
+#      sudo mosquitto_passwd /etc/mosquitto/passwd music01
 #   4. sudo chown mosquitto:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
 #      sudo chmod 640 /etc/mosquitto/passwd /etc/mosquitto/acl
 #   5. sudo systemctl restart mosquitto

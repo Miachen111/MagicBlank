@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "B｜正式 v1 Session 握手與雙機路由",
     "disabled": false,
-    "info": "正式 v1 路徑（ghosttouch/v1/desk-01/* 與 ghosttouch/v1/light-01/*）。採 s1 三步握手（hello → ready(nonce) → ack，schema_version=1）並接收觸控事件 v2（schema_version=2，依 zone 判斷按鈕），預設拒絕 source=simulated（需顯式設定 GHOSTTOUCH_ALLOW_SIMULATED=true 才開放測試模式）。light_toggle 每次 touch_down 送按壓開關命令給 light-01；music_control 依 long_press_ms 區分短按播／暫停與長按切下一首。移至 Pi 部署時請於 Broker 節點設定帳密。"
+    "info": "正式 v1 路徑（ghosttouch/v1/desk-01/*、light-01/* 與 music-01/*）。採 s1 三步握手（hello → ready(nonce) → ack，schema_version=1）並接收觸控事件 v2（schema_version=2，依 zone 判斷按鈕），預設拒絕 source=simulated（需顯式設定 GHOSTTOUCH_ALLOW_SIMULATED=true 才開放測試模式）。light_toggle 每次 touch_down 送按壓開關命令給 light-01；music_control 依 long_press_ms 區分短按播／暫停與長按切下一首並送給 music-01。移至 Pi 部署時請於 Broker 節點設定帳密。"
   },
   {
     "id": "mb-v1-hello-in",
@@ -137,13 +137,39 @@
     "wires": [["mb-v1-core"]]
   },
   {
+    "id": "mb-v1-music-state-in",
+    "type": "mqtt in",
+    "z": "mb-v1-tab",
+    "name": "music-01 音樂回報",
+    "topic": "ghosttouch/v1/music-01/state",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "mb-v1-broker",
+    "inputs": 0,
+    "x": 150,
+    "y": 395,
+    "wires": [["mb-v1-music-state-json"]]
+  },
+  {
+    "id": "mb-v1-music-state-json",
+    "type": "json",
+    "z": "mb-v1-tab",
+    "name": "音樂回報轉物件",
+    "property": "payload",
+    "action": "obj",
+    "pretty": false,
+    "x": 360,
+    "y": 395,
+    "wires": [["mb-v1-core"]]
+  },
+  {
     "id": "mb-v1-status",
     "type": "status",
     "z": "mb-v1-tab",
     "name": "MQTT 斷線撤銷 session",
     "scope": ["mb-v1-touch-in"],
     "x": 350,
-    "y": 400,
+    "y": 460,
     "wires": [["mb-v1-core"]]
   },
   {
@@ -151,20 +177,21 @@
     "type": "function",
     "z": "mb-v1-tab",
     "name": "v1 三步握手、去重映射與雙機路由",
-    "func": "const receiver = context.get('v1');\nif (!receiver) { node.error('v1 模組未就緒，請重新啟動專案 Node-RED', msg); return null; }\nconst meta = { retain: msg.retain === true };\nconst result = msg.status ? receiver.connectionChanged(msg.status.fill === 'green')\n  : msg.topic === 'ghosttouch/v1/desk-01/session/hello' ? receiver.receiveHello(msg.payload, meta)\n  : msg.topic === 'ghosttouch/v1/desk-01/session/ack' ? receiver.receiveAck(msg.payload, meta)\n  : msg.topic === 'ghosttouch/v1/desk-01/touch' ? receiver.receiveTouch(msg.payload, meta)\n  : (msg.topic === 'ghosttouch/v1/desk-01/state' || msg.topic === 'ghosttouch/v1/light-01/state') ? receiver.receiveState(msg.payload, meta)\n  : null;\nif (!result) return null;\nnode.status(result.nodeStatus);\nreturn [\n  result.ready ? { payload: JSON.stringify(result.ready) } : null,\n  result.command ? { payload: JSON.stringify(result.command) } : null,\n  result.lightCommand ? { payload: JSON.stringify(result.lightCommand) } : null,\n  { payload: result.message },\n];",
-    "outputs": 4,
+    "func": "const receiver = context.get('v1');\nif (!receiver) { node.error('v1 模組未就緒，請重新啟動專案 Node-RED', msg); return null; }\nconst meta = { retain: msg.retain === true };\nconst result = msg.status ? receiver.connectionChanged(msg.status.fill === 'green')\n  : msg.topic === 'ghosttouch/v1/desk-01/session/hello' ? receiver.receiveHello(msg.payload, meta)\n  : msg.topic === 'ghosttouch/v1/desk-01/session/ack' ? receiver.receiveAck(msg.payload, meta)\n  : msg.topic === 'ghosttouch/v1/desk-01/touch' ? receiver.receiveTouch(msg.payload, meta)\n  : (msg.topic === 'ghosttouch/v1/desk-01/state' || msg.topic === 'ghosttouch/v1/light-01/state' || msg.topic === 'ghosttouch/v1/music-01/state') ? receiver.receiveState(msg.payload, meta)\n  : null;\nif (!result) return null;\nnode.status(result.nodeStatus);\nreturn [\n  result.ready ? { payload: JSON.stringify(result.ready) } : null,\n  result.command ? { payload: JSON.stringify(result.command) } : null,\n  result.lightCommand ? { payload: JSON.stringify(result.lightCommand) } : null,\n  { payload: result.message },\n  result.musicCommand ? { payload: JSON.stringify(result.musicCommand) } : null,\n];",
+    "outputs": 5,
     "timeout": 0,
     "noerr": 0,
-    "initialize": "const pending = global.get('magicblankMapping');\nif (!pending) throw new Error('請先停止並重新啟動專案 Node-RED，載入新版 settings.cjs');\nreturn pending.then(api => {\n  if (typeof api.createV1Receiver !== 'function') throw new Error('請重新啟動專案 Node-RED，載入新版 v1 模組');\n  const receiver = api.createV1Receiver();\n  context.set('v1', receiver);\n  context.set('timer', setInterval(() => {\n    const expired = receiver.sweep();\n    if (expired) {\n      node.status(expired.nodeStatus);\n      node.send([null, null, null, { payload: expired.message }]);\n    }\n  }, 250));\n});",
+    "initialize": "const pending = global.get('magicblankMapping');\nif (!pending) throw new Error('請先停止並重新啟動專案 Node-RED，載入新版 settings.cjs');\nreturn pending.then(api => {\n  if (typeof api.createV1Receiver !== 'function') throw new Error('請重新啟動專案 Node-RED，載入新版 v1 模組');\n  const receiver = api.createV1Receiver();\n  context.set('v1', receiver);\n  context.set('timer', setInterval(() => {\n    const expired = receiver.sweep();\n    if (expired) {\n      node.status(expired.nodeStatus);\n      node.send([null, null, null, { payload: expired.message }, expired.musicCommand ? { payload: JSON.stringify(expired.musicCommand) } : null]);\n    }\n  }, 250));\n});",
     "finalize": "clearInterval(context.get('timer'));\ncontext.set('v1', undefined);\ncontext.set('timer', undefined);",
     "libs": [],
     "x": 680,
-    "y": 215,
+    "y": 235,
     "wires": [
       ["mb-v1-ready-out"],
       ["mb-v1-command-out"],
       ["mb-v1-light-command-out"],
-      ["mb-v1-debug"]
+      ["mb-v1-debug"],
+      ["mb-v1-music-command-out"]
     ]
   },
   {
@@ -219,6 +246,19 @@
     "targetType": "msg",
     "x": 1020,
     "y": 325,
+    "wires": []
+  },
+  {
+    "id": "mb-v1-music-command-out",
+    "type": "mqtt out",
+    "z": "mb-v1-tab",
+    "name": "Pi 4 (music-01) 音樂命令",
+    "topic": "ghosttouch/v1/music-01/command",
+    "qos": "1",
+    "retain": "false",
+    "broker": "mb-v1-broker",
+    "x": 1030,
+    "y": 400,
     "wires": []
   },
   {

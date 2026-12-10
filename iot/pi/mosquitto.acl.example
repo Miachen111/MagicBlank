@@ -8,16 +8,18 @@ topic write ghosttouch/v1/desk-01/session/ack
 topic write ghosttouch/v1/desk-01/touch
 topic read ghosttouch/v1/desk-01/session/ready
 
-# Node-RED 協調層（管理握手、映射並路由至 desk-01 與 light-01）
+# Node-RED 協調層（管理握手、映射並路由至 desk-01、light-01 與 music-01）
 user nodered
 topic read ghosttouch/v1/desk-01/session/hello
 topic read ghosttouch/v1/desk-01/session/ack
 topic read ghosttouch/v1/desk-01/touch
 topic read ghosttouch/v1/desk-01/state
 topic read ghosttouch/v1/light-01/state
+topic read ghosttouch/v1/music-01/state
 topic write ghosttouch/v1/desk-01/session/ready
 topic write ghosttouch/v1/desk-01/command
 topic write ghosttouch/v1/light-01/command
+topic write ghosttouch/v1/music-01/command
 
 # Pi 5 (desk-01) LED 執行端
 user desk01
@@ -28,3 +30,8 @@ topic write ghosttouch/v1/desk-01/state
 user light01
 topic read ghosttouch/v1/light-01/command
 topic write ghosttouch/v1/light-01/state
+
+# Pi 4 (music-01) 音響播放執行端
+user music01
+topic read ghosttouch/v1/music-01/command
+topic write ghosttouch/v1/music-01/state

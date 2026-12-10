@@ -2,7 +2,7 @@
 
 ## 雙按鈕視覺判斷（left／right）
 
-視覺端只判斷「按了 left 還是 right」與按下／放開／追蹤遺失；按鈕功能（燈、音樂）由網頁與 IoT 層設定。碰桌判斷使用雙目視差，不使用毫米：輸出的 `distance_mm` 固定為 null，高度以 `height_px`（原圖視差像素）表示。**未做 LED／MQTT 整合實測。**
+視覺端只判斷「按了 left 還是 right」與按下／放開／追蹤遺失；按鈕功能（燈、音樂）由網頁與 IoT 層設定。碰桌判斷使用雙目視差，不使用毫米：輸出的 `distance_mm` 固定為 null，高度以 `height_px`（原圖視差像素）表示。**已做 Pi 5 本機 Broker 與暫代接收端實測，尚未與 Node-RED 或實體設備整合實測。**
 
 ### 原理：為何是雙目，不是單眼 2D
 
@@ -45,6 +45,18 @@ height_px = 指尖視差 − 桌面視差(左眼 x, y)
 `--web` 在區網開唯讀預覽頁（MJPEG 串流＋狀態），沒有任何控制端點，Ctrl+C 結束即關閉；只給 Pi 本機看時加 `--web-host 127.0.0.1`。其他網頁可用 `<img src="http://<Pi 位址>:8081/stream.mjpg">` 嵌入同一畫面。同一區網的人都能開這個網址看到相機畫面，只在需要時啟動。
 
 每幀輸出一行 JSON：`event`（touch_down／touch_up／tracking_lost，其他幀為 null）、`state`、`zone`（按壓鎖定的 left／right）、`press_id`、`height_px`、雙眼指尖與視差等診斷欄位。這是本機診斷格式，尚未送 MQTT。送出時改用 [觸控事件 v2](../shared/PROTOCOL.md)（zone、press_id、height_px，x、y 為左眼原圖正規化座標）。
+
+### 送到 MQTT（觸控事件 v2）
+
+```bash
+.venv/bin/python -m vision.button_preview --web 8081 --mqtt
+```
+
+- 連線設定讀專案根目錄 `.env`（不進 Git；格式見 `.env.example`）與 `MQTT_*` 環境變數，環境變數優先。非本機 Broker 必須有帳密。
+- 每次連線或重連：新 session_id → 訂閱 ready → 送 hello → 收到相符 ready 後送 ack → 才開始送觸控。斷線期間不排隊、不補送。
+- 啟用後第一筆一定是 hover（約每 100 ms 一筆，`--hover-interval-ms` 調整）；touch_down／touch_up／tracking_lost 立即送出，QoS 1、retain=false。
+- 連線前就開始的按壓，在新 session 中只會成為 hover，不會產生孤立的 touch_up。
+- B 的 v2 接收端完成前，可用 `tools/mock_vision_receiver.py`（以 nodered 帳號連線）回應握手並逐筆驗證格式；它不送設備命令。
 
 ### 狀態機與門檻（探索值，依 2026-12-09 實測設定）
 

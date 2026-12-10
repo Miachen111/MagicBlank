@@ -1,6 +1,8 @@
-// v1 Pi 4 (light-01) MG996R light-switch executor skeleton.
+// v1 Pi 4 (light-01) MG996R light-switch executor.
 // Presses the toggle switch and returns to neutral; does not store lamp on/off state.
-// Hardware Servo driver strictly requires verified angles, hold duration, and explicit power safety sign-off.
+// Hardware Servo driver requires calibrated pulse widths (µs) and explicit power safety sign-off; it runs iot/servo_press.py.
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { assertV1Command } from './v1-session.mjs';
 
 export function createSimulationServoDriver() {
@@ -15,41 +17,67 @@ export function createSimulationServoDriver() {
   };
 }
 
+// 與 iot/servo_press.py 相同的保守上下限；實際起點／按壓脈寬須在 Pi 4 上目視校準後以環境變數提供。
+export const SERVO_PULSE_LIMITS_US = Object.freeze([1000, 2000]);
+export const SERVO_SEGMENT_LIMITS_MS = Object.freeze([100, 1000]);
+const SERVO_SCRIPT = fileURLToPath(new URL('../servo_press.py', import.meta.url));
+
+function inRange(value, [low, high]) {
+  return Number.isFinite(value) && value >= low && value <= high;
+}
+
 export function validateServoSafetyConfig(config = {}) {
   const pin = Number(config.pin);
-  const minAngle = Number(config.minAngle);
-  const maxAngle = Number(config.maxAngle);
-  const neutralAngle = Number(config.neutralAngle);
-  const pressAngle = Number(config.pressAngle);
+  const restUs = Number(config.restUs);
+  const pressUs = Number(config.pressUs);
   const holdMs = Number(config.holdMs);
+  const settleMs = Number(config.settleMs ?? 1000);
   const powerVerified = config.powerVerified === true || config.powerVerified === 'true';
 
   if (!powerVerified) {
     throw new Error(
-      '尚未確認 Pi 4 (light-01) MG996R 供電安全（GHOSTTOUCH_SERVO_POWER_VERIFIED 須為 true）。MG996R 堵轉電流標示 1.4A，請先完成獨立供電或負載測試再啟用實體馬達。',
+      '尚未確認 Pi 4 (light-01) MG996R 供電安全（GHOSTTOUCH_SERVO_POWER_VERIFIED 須為 true）。MG996R 堵轉電流標示 1.4A，請先完成獨立供電並共地再啟用實體馬達。',
     );
   }
-  if (!Number.isInteger(pin) || pin < 0 || pin > 27) {
-    throw new Error('無效 GHOSTTOUCH_SERVO_GPIO_PIN（規劃為 Pi 4 BCM GPIO13／實體 Pin 33）');
+  if (!Number.isInteger(pin) || pin < 2 || pin > 27) {
+    throw new Error('無效 GHOSTTOUCH_SERVO_GPIO_PIN（Pi 4 BCM 編號，目前接 GPIO13／實體 Pin 33）');
   }
-  if (![minAngle, maxAngle, neutralAngle, pressAngle].every(Number.isFinite)
-      || minAngle < 0 || maxAngle > 180 || minAngle >= maxAngle) {
-    throw new Error('請先實測 MG996R 旋轉範圍並設定有效的 MIN/MAX/NEUTRAL/PRESS 角度（0～180），不可猜測');
+  if (!inRange(restUs, SERVO_PULSE_LIMITS_US) || !inRange(pressUs, SERVO_PULSE_LIMITS_US)) {
+    throw new Error(`請先實測並設定 GHOSTTOUCH_SERVO_REST_US／PRESS_US（${SERVO_PULSE_LIMITS_US.join('～')} µs），不可猜測`);
   }
-  if (neutralAngle < minAngle || neutralAngle > maxAngle || pressAngle < minAngle || pressAngle > maxAngle) {
-    throw new Error('NEUTRAL 與 PRESS 角度必須落在 [MIN, MAX] 安全範圍內');
+  if (restUs === pressUs) throw new Error('REST_US 與 PRESS_US 不可相同');
+  if (!inRange(holdMs, SERVO_SEGMENT_LIMITS_MS) || !inRange(settleMs, SERVO_SEGMENT_LIMITS_MS)) {
+    throw new Error(`GHOSTTOUCH_SERVO_HOLD_MS／SETTLE_MS 必須介於 ${SERVO_SEGMENT_LIMITS_MS.join('～')} ms`);
   }
-  if (!Number.isInteger(holdMs) || holdMs < 50 || holdMs > 3000) {
-    throw new Error('GHOSTTOUCH_SERVO_HOLD_MS 必須為 50～3000 ms 的整數');
-  }
-  return { pin, minAngle, maxAngle, neutralAngle, pressAngle, holdMs, powerVerified: true };
+  return { pin, restUs, pressUs, holdMs, settleMs, powerVerified: true };
 }
 
-export function createHardwareServoDriver(config = {}) {
+// 每次 pressSwitch 同步執行一次 servo_press.py，等脈波送完才回報；
+// 期間其他命令排在 MQTT 佇列，依序各按一次，不會同時驅動馬達。
+export function createHardwareServoDriver(config = {}, { python = config.python ?? 'python3', run = spawnSync } = {}) {
   const safe = validateServoSafetyConfig(config);
-  throw new Error(
-    `Pi 4 (light-01) MG996R 參數已通過檢查（GPIO${safe.pin}, ${safe.neutralAngle}°→${safe.pressAngle}°, ${safe.holdMs}ms），但尚未綁定實機 PWM 套件（請於實機確認 Pi 4 OS 與 PWM 驅動後接上實際呼叫）。`,
-  );
+  const args = [
+    SERVO_SCRIPT, '--execute', '--gpio', String(safe.pin),
+    '--rest-us', String(safe.restUs), '--press-us', String(safe.pressUs),
+    '--hold-ms', String(safe.holdMs), '--settle-ms', String(safe.settleMs),
+  ];
+  const timeoutMs = 2 * safe.settleMs + safe.holdMs + 5000;
+  let lastAction = null;
+  return {
+    observation: 'servo_commanded',
+    config: safe,
+    getLastAction: () => lastAction,
+    pressSwitch() {
+      const result = run(python, args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGINT' });
+      if (result.error) throw new Error(`無法執行 servo_press.py：${result.error.message}`);
+      if (result.status !== 0) {
+        const detail = (result.stderr || result.stdout || '').trim().split('\n').pop();
+        throw new Error(`servo_press.py 失敗（exit ${result.status ?? result.signal}）：${detail}`);
+      }
+      lastAction = 'press_switch';
+      return { action: lastAction, observation: 'servo_commanded' };
+    },
+  };
 }
 
 export function createV1LightExecutor({

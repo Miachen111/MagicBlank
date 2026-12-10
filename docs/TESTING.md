@@ -145,7 +145,14 @@
   - value=false → 驅動回報 `APPLIED … LED=false (gpio_commanded)`，`pinctrl` 讀回 lo，操作者目視熄滅。
   - value=true → `APPLIED … LED=true`，讀回 hi，操作者目視亮起。
   - 最後再送 false 關燈並停止驅動。
-- 限制：命令為手動送出，**不是由按鈕觸發**；目前 v2 流程沒有按鈕對應 LED（見 DECISIONS D13）。LED 亮滅由操作者目視，驅動只能回報已下指令（gpio_commanded）。
+- 限制：命令為手動送出，**不是由按鈕觸發**；當時 v2 流程沒有按鈕對應 LED（見 DECISIONS D13；之後已接上，見下一節）。LED 亮滅由操作者目視，驅動只能回報已下指令（gpio_commanded）。
+
+## 2026-12-11｜按下指示燈：相機按鍵 → Node-RED → desk-01 LED（PR feature/press-led）
+
+- 程式：feature/press-led 0598ae4（v1-session 依按壓狀態送 `led set`），與長方形選區分支合併於本機測試分支執行；Node-RED 重啟載入新版，desk-01 以 GPIO17 實體驅動啟動（設定同上一節）。
+- 操作：筆電 `button_preview --web 8081 --mqtt`，操作者用相機按左鍵與右鍵、放開。
+- 結果：操作者目視 LED 按下亮、放開熄；左鍵馬達與右鍵音樂功能照常。desk-01 驅動紀錄共 15 筆命令全部 `APPLIED`（亮 7、熄 8，多出的一筆熄為啟動後狀態未知時先送的熄），無錯誤。
+- 限制：未逐次記錄每次按壓與燈號的對應、未量測亮燈延遲；按住時移出鏡頭的熄燈情境未單獨記錄。LED 亮滅由操作者目視，驅動只回報已下指令（gpio_commanded）。
 
 ## 單次測試模板
 

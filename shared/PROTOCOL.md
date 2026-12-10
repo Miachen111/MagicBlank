@@ -90,7 +90,7 @@ MQTT 建議 topic：`ghosttouch/v1/<device_id>/touch`（topic 路徑沿用，不
 | value | JSON 布林值 | true=開，false=關；不能寫成字串或數字 |
 | timestamp_ms | 非負整數 | 命令紀錄時間，不代表已執行或已驗證新鮮度 |
 
-v1 時期映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。觸控 v2 的 light_toggle 對應 light-01 的按壓命令，格式由 B 依 light-01 執行端定義。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
+v1 時期映射的 led_on 轉成 `action=set, value=true`；led_off 轉成 `action=set, value=false`。觸控 v2 的 `light_toggle` 對應 `light-01` 的 `device="servo", action="press_switch", value="press"`；`music_control` 對應 `music-01`（`ghosttouch/v1/music-01/command` 與 `state`）的 `device="music", action="play_pause" | "next_track", value="trigger"`（`reported_state` 回報 `{ action, playing, track }`，`observation` 為 `simulation` 或 `audio_commanded`）。同一個 `(device_id, session_id, trigger_seq)` 只能建立同一筆命令，不因重送 touch_down 換一個 command_id。
 
 ### 回報 state：執行端處理後的結果
 

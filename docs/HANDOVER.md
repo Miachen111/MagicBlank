@@ -19,6 +19,7 @@
 | Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 範本已完成（A 已於 Pi 5 套用驗證） | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
 | Pi 5（`desk-01`）LED `gpiod` 轉接層 | 轉接程式已完成，待實機確認 chip／OS 後啟用 | [iot/local/v1-executor.mjs](../iot/local/v1-executor.mjs)、[iot/local/v1-device.mjs](../iot/local/v1-device.mjs) |
 | Pi 4（`light-01`）MG996R 執行端（`press_switch`） | 已在 Pi 4 實測：電池供電、相機按左鍵可驅動馬達（2026-12-10）；推力是否足以切換電燈開關未測 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
+| Pi 4（`music-01`）音響播放執行端（`mpv` IPC） | 已實作並通過軟體模擬驗證，待於 Pi 4 安裝 `mpv` 並放入音訊檔實測 | [iot/local/v1-music-executor.mjs](../iot/local/v1-music-executor.mjs)、[iot/local/v1-music-device.mjs](../iot/local/v1-music-device.mjs) |
 
 ---
 
@@ -67,7 +68,7 @@
 ### 步驟 A：Pi 5（`desk-01`）跨機 MQTT Broker 設定
 1. 在 Pi 5 安裝並確認 `mosquitto` 服務運作。
 2. 複製 [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example) 至 `/etc/mosquitto/conf.d/magicblank.conf`，複製 [iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) 至 `/etc/mosquitto/acl`。
-3. 依範本註解用 `mosquitto_passwd` 建立四組最小權限帳號：`vision`、`nodered`、`desk01`、`light01`，設權限 `640` 後重啟 `mosquitto`。
+3. 依範本註解用 `mosquitto_passwd` 建立五組最小權限帳號：`vision`、`nodered`、`desk01`、`light01`、`music01`，設權限 `640` 後重啟 `mosquitto`。
 4. 在 Pi 5 的 Node-RED 匯入 [iot/v1.flows.json](../iot/v1.flows.json)，點兩下任一 MQTT 節點 → 點「服務端」旁鉛筆圖示 ✏️（編輯 `v1 Broker`）→ 在「連接」分頁確認 IP／埠、在「安全」分頁填入 `nodered` 帳號與密碼 → 依序按 **更新 → 完成 → 部署**（帳密會存於不進 Git 的 `flows_cred.json`）。
 
 ### 步驟 B：Pi 5（`desk-01`）實體 LED（GPIO17／實體 Pin 11）啟用
@@ -126,6 +127,48 @@
      ```
    - 脈寬限制在 1000～2000 µs，hold／settle 限制在 100～1000 ms，未設定時拒絕啟動。程式無法感測角度、推力或電燈是否切換，`observation` 回報 `servo_commanded`。
    - 教室電燈開關假設為按一下切換：IoT 不保存燈的狀態。若改用兩段式開關，需另行調整命令格式。
+
+### 步驟 D：Pi 4（`music-01`）音響播放執行端啟用
+
+音響 3.5 mm 音源線與 USB 供電接在 Pi 4（2026-12-10 已確認 `aplay -D plughw:CARD=Headphones` 可出聲）。與 `v1-light-device.mjs` 分開獨立執行，按燈與播音樂互不阻塞。
+
+1. **在 Pi 5 新增第五個 `music01` 帳號並更新 ACL**：
+   ```bash
+   sudo mosquitto_passwd /etc/mosquitto/passwd music01
+   sudo cp iot/pi/mosquitto.acl.example /etc/mosquitto/acl
+   sudo chown mosquitto:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
+   sudo chmod 640 /etc/mosquitto/passwd /etc/mosquitto/acl
+   sudo systemctl reload mosquitto
+   ```
+2. **在 Pi 5 更新 Node-RED 流程**：重啟 Node-RED 載入新版 `v1-session.mjs`／`settings.cjs`，重新部署新版 [iot/v1.flows.json](../iot/v1.flows.json)（已加入 `music-01/command` 與 `music-01/state`）。
+3. **在 Pi 4 安裝 `mpv` 並準備本機音訊檔**（`data/music/` 不進 Git）：
+   ```bash
+   sudo apt update && sudo apt install -y mpv
+   mkdir -p data/music
+   # 將要展示的 .mp3（或 .wav/.ogg/.m4a/.flac）放進 data/music/
+   ```
+4. **先以軟體模擬測試跨機連線**（不開 `mpv`）：
+   ```bash
+   MQTT_HOST=magicblank.local \
+   MQTT_USERNAME=music01 \
+   MQTT_PASSWORD='<music01 密碼>' \
+   GHOSTTOUCH_MUSIC_DEVICE_ID=music-01 \
+   GHOSTTOUCH_MUSIC_DRIVER=simulation \
+   node iot/local/v1-music-device.mjs
+   ```
+5. **切為 `mpv` 實機播放**（右鍵短按播／暫停、長按 3 秒立刻切下一首並循環歌單）：
+   ```bash
+   MQTT_HOST=magicblank.local \
+   MQTT_USERNAME=music01 \
+   MQTT_PASSWORD='<music01 密碼>' \
+   GHOSTTOUCH_MUSIC_DEVICE_ID=music-01 \
+   GHOSTTOUCH_MUSIC_DRIVER=mpv \
+   GHOSTTOUCH_MUSIC_DIR=data/music \
+   GHOSTTOUCH_AUDIO_DEVICE=alsa/plughw:CARD=Headphones \
+   GHOSTTOUCH_MUSIC_VOLUME=80 \
+   node iot/local/v1-music-device.mjs
+   ```
+   實測同時按燈與播音樂時，建議執行 `vcgencmd get_throttled` 確認維持 `0x0`。
 
 ---
 

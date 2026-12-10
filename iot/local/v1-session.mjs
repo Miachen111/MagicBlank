@@ -18,7 +18,7 @@ const commandFields = ['schema_version', 'command_id', 'device_id', 'session_id'
   'trigger_seq', 'source', 'device', 'action', 'value', 'timestamp_ms'];
 const stateFields = ['schema_version', 'command_id', 'device_id', 'session_id',
   'source', 'result', 'reported_state', 'observation', 'error', 'timestamp_ms'];
-const VALID_OBSERVATIONS = new Set(['simulation', 'gpio_commanded']);
+const VALID_OBSERVATIONS = new Set(['simulation', 'gpio_commanded', 'servo_commanded', 'audio_commanded']);
 const ACTIONS = new Set(VALID_ACTIONS);
 
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
@@ -79,8 +79,11 @@ export function assertV1Command(command, { allowSimulated = false } = {}) {
   } else if (command.device === 'servo') {
     requireValue(command.action === 'press_switch', 'Servo 僅支援 press_switch');
     requireValue(command.value === 'press', 'Servo press_switch 的 value 必須為 press');
+  } else if (command.device === 'music') {
+    requireValue(command.action === 'play_pause' || command.action === 'next_track', 'Music 僅支援 play_pause 或 next_track');
+    requireValue(command.value === 'trigger', 'Music value 必須為 trigger');
   } else {
-    throw new Error('不支援的 device 類型（僅支援 led 或 servo）');
+    throw new Error('不支援的 device 類型（僅支援 led、servo 或 music）');
   }
 }
 
@@ -92,13 +95,35 @@ export function assertV1State(state, { allowSimulated = false, device = 'led' } 
   }
   checkSource(state.source, allowSimulated);
   requireValue(['applied', 'rejected', 'failed'].includes(state.result), '無效 result');
-  requireValue(VALID_OBSERVATIONS.has(state.observation), '無效 observation（僅接受 simulation 或 gpio_commanded）');
+  requireValue(VALID_OBSERVATIONS.has(state.observation), '無效 observation（僅接受 simulation、gpio_commanded、servo_commanded 或 audio_commanded）');
   requireValue(Number.isSafeInteger(state.timestamp_ms) && state.timestamp_ms >= 0, '無效 timestamp_ms');
   if (device === 'servo') {
     requireValue(hasExactFields(state.reported_state, ['action']), '無效 Servo reported_state');
     requireValue(state.reported_state.action === null || state.reported_state.action === 'press_switch', '無效 Servo action 狀態');
     if (state.result === 'applied') {
       requireValue(state.reported_state.action === 'press_switch' && state.error === null, 'applied 須回報 action=press_switch 且 error 為 null');
+    } else {
+      requireValue(nonEmpty(state.error), 'rejected／failed 必須提供錯誤代碼');
+    }
+    return;
+  }
+  if (device === 'music') {
+    requireValue(hasExactFields(state.reported_state, ['action', 'playing', 'track']), '無效 Music reported_state');
+    requireValue(
+      state.reported_state.action === null
+        || state.reported_state.action === 'play_pause'
+        || state.reported_state.action === 'next_track',
+      '無效 Music action 狀態',
+    );
+    requireValue(state.reported_state.playing === null || typeof state.reported_state.playing === 'boolean', '無效 Music playing 狀態');
+    requireValue(state.reported_state.track === null || typeof state.reported_state.track === 'string', '無效 Music track 狀態');
+    if (state.result === 'applied') {
+      requireValue(
+        (state.reported_state.action === 'play_pause' || state.reported_state.action === 'next_track')
+          && typeof state.reported_state.playing === 'boolean'
+          && state.error === null,
+        'applied 須回報 action、布林 playing 且 error 為 null',
+      );
     } else {
       requireValue(nonEmpty(state.error), 'rejected／failed 必須提供錯誤代碼');
     }
@@ -120,8 +145,8 @@ export function assertV1Pair(command, state, options = {}) {
     requireValue(command[field] === state[field], `回報 ${field} 不符合原命令`);
   }
   if (state.result === 'applied') {
-    if (command.device === 'servo') {
-      requireValue(state.reported_state.action === command.action, '回報 Servo action 與命令不符');
+    if (command.device === 'servo' || command.device === 'music') {
+      requireValue(state.reported_state.action === command.action, `回報 ${command.device} action 與命令不符`);
     } else {
       requireValue(state.reported_state.led === command.value, '回報狀態與命令值不符');
     }
@@ -131,6 +156,7 @@ export function assertV1Pair(command, state, options = {}) {
 export function createV1Receiver(buttons, {
   deviceId = 'desk-01',
   lightDeviceId = 'light-01',
+  musicDeviceId = 'music-01',
   allowSimulated = false,
   handshakeTtlMs = 5000,
   commandTimeoutMs = 2000,
@@ -148,9 +174,12 @@ export function createV1Receiver(buttons, {
   let pendingCommand = null;
   let led = null;
   let lastLightCommandId = null;
+  let lastMusicCommandId = null;
   let lastMusicAction = null;
+  let musicState = { playing: null, track: null };
   const retiredSessions = new Set();
   const knownTriggers = new Map();
+  const pendingMusicCommands = new Map();
 
   const statusOf = (verdict, text) => ({
     fill: verdict === 'PASS' ? 'green' : verdict === 'FAIL' || verdict === 'REJECTED' ? 'red' : verdict === 'WAIT' ? 'blue' : 'grey',
@@ -164,6 +193,7 @@ export function createV1Receiver(buttons, {
     ready = null,
     command = null,
     lightCommand = null,
+    musicCommand = null,
     musicAction = null,
     code = null,
   }) => ({
@@ -173,9 +203,31 @@ export function createV1Receiver(buttons, {
     ready,
     command,
     lightCommand,
+    musicCommand,
     musicAction,
     nodeStatus: statusOf(verdict, `${verdict}: ${message}`),
   });
+
+  function buildMusicCommand(action, triggerSeq) {
+    const musicCommand = {
+      schema_version: 1,
+      command_id: `cmd-${newId()}`,
+      device_id: musicDeviceId,
+      session_id: active.sessionId,
+      trigger_seq: triggerSeq,
+      source: active.source,
+      device: 'music',
+      action,
+      value: 'trigger',
+      timestamp_ms: timestampNow(),
+    };
+    if (pendingMusicCommands.size >= maxCommands) {
+      const oldestKey = pendingMusicCommands.keys().next().value;
+      pendingMusicCommands.delete(oldestKey);
+    }
+    pendingMusicCommands.set(musicCommand.command_id, musicCommand);
+    return musicCommand;
+  }
 
   function clearExpiredHandshake() {
     if (pendingHandshake && monotonicNow() >= pendingHandshake.expiresAt) {
@@ -199,12 +251,14 @@ export function createV1Receiver(buttons, {
         trigger_seq: press.triggerSeq,
         timestamp_ms: timestampNow(),
       };
+      const musicCommand = buildMusicCommand('next_track', press.triggerSeq);
       lastMusicAction = musicAction;
       return result({
         verdict: 'PASS',
         code: 'MUSIC_NEXT_TRACK',
+        musicCommand,
         musicAction,
-        message: `音樂鍵長按達 ${press.longPressMs} ms，立即切下一首 (zone=${press.zone}, press_id=${press.pressId})`,
+        message: `音樂鍵長按達 ${press.longPressMs} ms，立即切下一首 (zone=${press.zone}, press_id=${press.pressId}, ${musicCommand.command_id})`,
       });
     }
     return null;
@@ -226,6 +280,7 @@ export function createV1Receiver(buttons, {
     pendingHandshake = null;
     active = null;
     pendingCommand = null;
+    pendingMusicCommands.clear();
     led = null;
   }
 
@@ -239,6 +294,7 @@ export function createV1Receiver(buttons, {
       online,
       deviceId,
       lightDeviceId,
+      musicDeviceId,
       allowSimulated,
       activeSessionId: active?.sessionId ?? null,
       activeSource: active?.source ?? null,
@@ -248,7 +304,9 @@ export function createV1Receiver(buttons, {
       pressId: active?.press?.pressId ?? null,
       led,
       lastLightCommandId,
+      lastMusicCommandId,
       lastMusicAction,
+      musicState: { ...musicState },
       retiredCount: retiredSessions.size,
     }),
 
@@ -420,12 +478,14 @@ export function createV1Receiver(buttons, {
             trigger_seq: event.seq,
             timestamp_ms: timestampNow(),
           };
+          const musicCommand = buildMusicCommand('play_pause', event.seq);
           lastMusicAction = musicAction;
           return result({
             verdict: 'PASS',
             code: 'MUSIC_PLAY_PAUSE',
+            musicCommand,
             musicAction,
-            message: `音樂鍵短按放開，切換播放／暫停 (zone=${finished.zone}, press_id=${finished.pressId})`,
+            message: `音樂鍵短按放開，切換播放／暫停 (zone=${finished.zone}, press_id=${finished.pressId}, ${musicCommand.command_id})`,
           });
         }
         return result({ verdict: 'INFO', message: '已釋放按壓' });
@@ -534,7 +594,32 @@ export function createV1Receiver(buttons, {
     receiveState(state, { retain = false } = {}) {
       const expired = expireCommand();
       if (expired) return expired;
-      if (!pendingCommand || retain || !state || typeof state !== 'object') return null;
+      if (retain || !state || typeof state !== 'object') return null;
+
+      if (state.device_id === musicDeviceId) {
+        const musicCmd = pendingMusicCommands.get(state.command_id);
+        if (!musicCmd || state.session_id !== musicCmd.session_id || state.source !== musicCmd.source) {
+          return null;
+        }
+        pendingMusicCommands.delete(state.command_id);
+        try { assertV1Pair(musicCmd, state, { allowSimulated }); }
+        catch (err) {
+          return result({ verdict: 'FAIL', code: 'INVALID_STATE', message: `音樂回報格式／狀態錯誤：${err.message}` });
+        }
+        if (state.result !== 'applied') {
+          return result({ verdict: 'FAIL', code: state.error, message: `${musicCmd.device_id} 音樂端${state.result === 'rejected' ? '拒絕' : '失敗'}：${state.error}` });
+        }
+        lastMusicCommandId = state.command_id;
+        musicState = { playing: state.reported_state.playing, track: state.reported_state.track };
+        const stateText = musicState.playing ? '播放中' : '已暫停';
+        const trackText = musicState.track ? ` · ${musicState.track}` : '';
+        return result({
+          verdict: 'PASS',
+          message: `${musicCmd.device_id} 已執行 ${musicCmd.action}（${stateText}${trackText}，${state.observation}，${state.command_id}）`,
+        });
+      }
+
+      if (!pendingCommand) return null;
       const cmd = pendingCommand.command;
       if (state.command_id !== cmd.command_id || state.device_id !== cmd.device_id
           || state.session_id !== cmd.session_id || state.source !== cmd.source) {

@@ -1,10 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { assertV2TouchEvent, createV1Receiver } from './v1-session.mjs';
 import { createGpiodLedDriver, createHardwareLedDriver, createV1Executor } from './v1-executor.mjs';
 import { createHardwareServoDriver, createV1LightExecutor, validateServoSafetyConfig } from './v1-light-executor.mjs';
+import {
+  buildMpvArgs,
+  createMpvMusicDriver,
+  createV1MusicExecutor,
+  listAudioTracks,
+  validateMusicVolume,
+} from './v1-music-executor.mjs';
 import { readMqttConfig } from './mqtt-config.mjs';
 
 const require = createRequire(import.meta.url);
@@ -321,4 +331,133 @@ test('Pi 4 light-01 hardware driver 每次命令同步執行一次 servo_press.p
   assert.equal(failed.state.result, 'failed');
   assert.equal(failed.state.error, 'DRIVER_FAILURE');
   assert.match(failed.error, /GPIO busy/);
+});
+
+test('Pi 4 music-01 模擬執行端：短按播／暫停、長按切歌、去重、退役 session 與拒收 simulated', async () => {
+  const { receiver, setClock } = fixture();
+  const musicExec = createV1MusicExecutor({ deviceId: 'music-01', now: () => 70001 });
+  const ready = receiver.receiveHello(makeHello()).ready;
+  receiver.receiveAck({
+    schema_version: 1, device_id: 'desk-01', session_id: 'vision-sess-1',
+    source: 'vision', handshake_nonce: ready.handshake_nonce, timestamp_ms: 1,
+  });
+  receiver.receiveTouch(makeTouch('hover', 1));
+
+  // 1. 短按放開 -> musicCommand (play_pause) -> musicExec 回報 playing=true -> receiver 接受 PASS
+  receiver.receiveTouch(makeTouch('touch_down', 2, { zone: 'right', press_id: 1 }));
+  setClock(500);
+  const up1 = receiver.receiveTouch(makeTouch('touch_up', 3, { zone: 'right', press_id: 1 }));
+  assert.equal(up1.musicCommand.device_id, 'music-01');
+  assert.equal(up1.musicCommand.device, 'music');
+  assert.equal(up1.musicCommand.action, 'play_pause');
+  assert.equal(up1.musicCommand.value, 'trigger');
+
+  const applied1 = await musicExec.receive(up1.musicCommand);
+  assert.equal(applied1.state.result, 'applied');
+  assert.equal(applied1.state.reported_state.playing, true);
+  assert.equal(applied1.state.reported_state.track, 'sim-track-01.mp3');
+  const stateRes1 = receiver.receiveState(applied1.state);
+  assert.equal(stateRes1.verdict, 'PASS');
+  assert.equal(receiver.snapshot().musicState.playing, true);
+
+  // 同 command_id 重送只回快取，不再次切換暫停
+  const dup = await musicExec.receive(up1.musicCommand);
+  assert.equal(dup.duplicate, true);
+  assert.equal(musicExec.snapshot().executions, 1);
+
+  // 2. 長按達 3000ms -> sweep 發送 next_track -> musicExec 切到第 2 首且維持播放
+  setClock(2000);
+  receiver.receiveTouch(makeTouch('touch_down', 4, { zone: 'right', press_id: 2 }));
+  setClock(5000);
+  const next = receiver.sweep();
+  assert.equal(next.musicCommand.action, 'next_track');
+  const applied2 = await musicExec.receive(next.musicCommand);
+  assert.equal(applied2.state.result, 'applied');
+  assert.equal(applied2.state.reported_state.action, 'next_track');
+  assert.equal(applied2.state.reported_state.playing, true);
+  assert.equal(applied2.state.reported_state.track, 'sim-track-02.mp3');
+  assert.equal(receiver.receiveState(applied2.state).verdict, 'PASS');
+  assert.equal(receiver.snapshot().musicState.track, 'sim-track-02.mp3');
+
+  // 3. 安全閘門：預設拒收 simulated；同 command_id 換內容拒收
+  const simRej = await musicExec.receive({ ...up1.musicCommand, command_id: 'cmd-sim-m', source: 'simulated', trigger_seq: 99 });
+  assert.equal(simRej.state.result, 'rejected');
+  assert.equal(simRej.state.error, 'SIMULATED_NOT_ALLOWED');
+  const conflict = await musicExec.receive({ ...up1.musicCommand, action: 'next_track' });
+  assert.equal(conflict.state.result, 'rejected');
+  assert.equal(conflict.state.error, 'COMMAND_ID_CONFLICT');
+});
+
+test('Pi 4 music-01 mpv driver 參數建構、音檔掃描、IPC 播放／切歌與 audio_commanded 驗證', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mb-music-test-'));
+  try {
+    assert.throws(() => listAudioTracks(dir), /沒有可播放的音訊檔/);
+    writeFileSync(join(dir, '02-second.mp3'), '');
+    writeFileSync(join(dir, '01-first.wav'), '');
+    writeFileSync(join(dir, 'notes.txt'), '');
+    writeFileSync(join(dir, '.hidden.mp3'), '');
+    const tracks = listAudioTracks(dir);
+    assert.deepEqual(tracks.map(t => t.name), ['01-first.wav', '02-second.mp3']);
+
+    assert.equal(validateMusicVolume(''), 80);
+    assert.equal(validateMusicVolume('65'), 65);
+    assert.throws(() => validateMusicVolume('120'), /0～100/);
+
+    const args = buildMpvArgs({ tracks, socketPath: '/tmp/test.sock', audioDevice: 'alsa/plughw:CARD=Headphones', volume: 75 });
+    assert.ok(args.includes('--audio-device=alsa/plughw:CARD=Headphones'));
+    assert.ok(args.includes('--volume=75'));
+    assert.ok(args.includes('--pause'));
+    assert.ok(args.includes('--loop-playlist=inf'));
+
+    // Mock mpv spawn & IPC
+    let paused = true;
+    let trackIdx = 0;
+    const ipcLog = [];
+    let killed = false;
+    const fakeProc = Object.assign(new EventEmitter(), {
+      stderr: new EventEmitter(),
+      kill() { killed = true; this.emit('exit', 0, 'SIGTERM'); },
+    });
+    const driver = createMpvMusicDriver(
+      { musicDir: dir, audioDevice: 'alsa/plughw:CARD=Headphones', volume: 80, socketPath: join(dir, 'mpv.sock') },
+      {
+        spawnProcess: () => fakeProc,
+        ipc: async (_sock, cmd) => {
+          ipcLog.push(cmd);
+          if (cmd[0] === 'cycle' && cmd[1] === 'pause') { paused = !paused; return null; }
+          if (cmd[0] === 'playlist-next') { trackIdx = (trackIdx + 1) % tracks.length; return null; }
+          if (cmd[0] === 'set_property' && cmd[1] === 'pause') { paused = cmd[2]; return null; }
+          if (cmd[0] === 'get_property' && cmd[1] === 'pause') return paused;
+          if (cmd[0] === 'get_property' && cmd[1] === 'filename') return tracks[trackIdx].name;
+          if (cmd[0] === 'quit') return null;
+          throw new Error(`unexpected ipc: ${cmd}`);
+        },
+        sleep: async () => {},
+      },
+    );
+
+    await driver.start();
+    const exec = createV1MusicExecutor({ deviceId: 'music-01', driver, now: () => 80001 });
+    const cmd1 = {
+      schema_version: 1, command_id: 'cmd-mpv-1', device_id: 'music-01', session_id: 's-mpv',
+      trigger_seq: 1, source: 'vision', device: 'music', action: 'play_pause', value: 'trigger', timestamp_ms: 0,
+    };
+    const r1 = await exec.receive(cmd1);
+    assert.equal(r1.state.result, 'applied');
+    assert.equal(r1.state.observation, 'audio_commanded');
+    assert.equal(r1.state.reported_state.playing, true);
+    assert.equal(r1.state.reported_state.track, '01-first.wav');
+
+    const cmd2 = { ...cmd1, command_id: 'cmd-mpv-2', trigger_seq: 2, action: 'next_track' };
+    const r2 = await exec.receive(cmd2);
+    assert.equal(r2.state.result, 'applied');
+    assert.equal(r2.state.reported_state.playing, true);
+    assert.equal(r2.state.reported_state.track, '02-second.mp3');
+
+    await driver.stop();
+    assert.equal(killed, true);
+    assert.ok(ipcLog.some(c => c[0] === 'playlist-next'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

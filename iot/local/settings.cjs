@@ -24,13 +24,14 @@ module.exports = {
       simulation.assertButtonsConfig(config);
       const deviceId = process.env.GHOSTTOUCH_DEVICE_ID ?? 'desk-01';
       const lightDeviceId = process.env.GHOSTTOUCH_LIGHT_DEVICE_ID ?? 'light-01';
+      const musicDeviceId = process.env.GHOSTTOUCH_MUSIC_DEVICE_ID ?? 'music-01';
       const allowSimulated = process.env.GHOSTTOUCH_ALLOW_SIMULATED === 'true';
       return {
         buttons: config.buttons,
         create: () => mapping.createMapping(config.buttons),
         createTracker: () => tracker.createCommandTracker(),
         createDashboardBridge: () => bridge.createDashboardBridge(config.buttons),
-        createV1Receiver: () => v1.createV1Receiver(config.buttons, { deviceId, lightDeviceId, allowSimulated }),
+        createV1Receiver: () => v1.createV1Receiver(config.buttons, { deviceId, lightDeviceId, musicDeviceId, allowSimulated }),
       };
     }),
   },

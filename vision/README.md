@@ -30,9 +30,28 @@ height_px = 指尖視差 − 桌面視差(左眼 x, y)
    .venv/bin/python -m vision.button_preview --teach 左鍵/report.json 右鍵/report.json
    ```
 
-   每眼以中位數為中心，圓半徑取兩鍵中心距離的四分之一；兩眼都落在同一鍵才算命中，中間空隙、越界或雙眼不同皆為 outside。
+   每眼以中位數為中心。兩眼都落在同一鍵才算命中，中間空隙、越界或雙眼不同皆為 outside。
 
-3. **離線驗收**：`.venv/bin/python -m vision.replay_reports data/arm-view-*/report.json` 以已收的標記資料重播整條判斷，檢查碰桌是否只送一次 touch_down、懸空與空隙是否不觸發。
+3. **中間線（選區為 band 時需要）**：手指在桌上實體的中間分隔線上碰桌，拍一次後寫回按鈕設定檔：
+
+   ```bash
+   cp data/vision-buttons.json data/vision-buttons.before-gap.json   # 先備份
+   .venv/bin/python -m vision.check_arm_view --position middle
+   .venv/bin/python -m vision.button_preview --teach-gap data/arm-view-<剛才的資料夾>/report.json
+   ```
+
+   程式取指尖在「左鍵中心→右鍵中心」連線上的位置（0＝左鍵中心、1＝右鍵中心，每眼一個值）存成 `gap_center`。沒教過時以兩鍵中點 0.5 為中間線。實測：12/09 兩次中間碰桌在 0.47～0.60，12/10 操作者壓的中間在 0.30～0.34，差異大，所以要以實際的中間線教，不套固定值。
+
+#### 選區形狀（`--zone-shape`，預設 band）
+
+| 形狀 | 範圍（單位：該眼兩鍵中心距離 D） |
+| --- | --- |
+| `band`（預設，2026-12-10 起） | 沿兩鍵中心連線切成「左鍵｜中間空白帶｜右鍵」三段長方形。空白帶寬 `--zone-gap` 0.3，中心在 `gap_center`；每鍵往外延伸到中心外 `--zone-outer` 0.5；垂直連線方向上下各 `--zone-half-height` 0.5 |
+| `circle`（2026-12-09 原設計） | 每鍵一個半徑 0.25·D 的圓 |
+
+改用 band 的依據：操作者反映圓形「好容易沒按到」。以 12/09 標記資料重播，原本落在圓外的 3 次碰桌改為觸發，2 次中間空隙碰桌仍不觸發；以 12/10 的 20 次試驗紀錄重播，點按與懸空結果不變（該輪漏觸主要來自兩眼 y 差異常，不是位置）。範圍變大後，手無意間放在桌上也更容易觸發。數值為探索值，尚未以 band 在鏡頭前實測。
+
+4. **離線驗收**：`.venv/bin/python -m vision.replay_reports data/arm-view-*/report.json` 以已收的標記資料重播整條判斷，檢查碰桌是否只送一次 touch_down、懸空與空隙是否不觸發。
 
 ### 執行
 

@@ -9,8 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import numpy as np
+
 from vision.table_disparity import StereoTip, TableDisparity, fit_plane, fit_reports
-from vision.touch_logic import TouchConfig, TouchStateMachine, Zones
+from vision.touch_logic import TouchConfig, TouchStateMachine, Zones, ZoneShape
 
 SIZE = (1640, 1232)
 TOUCH, HOVER1, HOVER3 = 2.0, 25.0, 80.0
@@ -30,6 +32,53 @@ class ZoneTests(unittest.TestCase):
             ([(753, 249), None], "lost"),
         ):
             self.assertEqual(self.zones.classify(tips), expected)
+
+    def test_circle_shape_keeps_original_behaviour(self):
+        circle = Zones(self.zones.centers, SIZE, ZoneShape(kind="circle"))
+        # 左鍵中心往右 0.3·D：圓形（半徑 0.25·D）外，三段長方形的左鍵內。
+        tips = [(753 + 0.3 * 295, 249 + 0.3 * 105), (511 + 0.3 * 321, 300 + 0.3 * 104)]
+        self.assertEqual(circle.classify(tips), "outside")
+        self.assertEqual(self.zones.classify(tips), "left")
+
+    def test_band_regions(self):
+        def at(along, across=0.0):
+            # 每眼以兩鍵中心連線為軸，along 沿連線、across 垂直連線（單位：兩鍵中心距離）。
+            tips = []
+            for eye in (0, 1):
+                c0, u = self.zones.centers[eye, 0], self.zones.axis[eye]
+                tips.append(tuple(c0 + along * u + across * np.array([-u[1], u[0]])))
+            return tips
+        for along, across, expected in (
+            (-0.45, 0.0, "left"), (0.30, 0.45, "left"), (0.5, 0.0, "outside"),   # 中間空白帶
+            (0.70, -0.45, "right"), (1.45, 0.0, "right"),
+            (-0.6, 0.0, "outside"), (1.6, 0.0, "outside"), (0.0, 0.6, "outside"),
+        ):
+            self.assertEqual(self.zones.classify(at(along, across)), expected, (along, across))
+
+    def test_band_eyes_must_agree(self):
+        left_eye_left = (753, 249)
+        right_eye_right = (832, 404)
+        self.assertEqual(self.zones.classify([left_eye_left, right_eye_right]), "outside")
+
+    def test_taught_gap_center_moves_middle_band(self):
+        moved = Zones(self.zones.centers, SIZE, ZoneShape(), gap_center=[0.32, 0.32])
+        tips = [tuple(self.zones.centers[e, 0] + 0.32 * self.zones.axis[e]) for e in (0, 1)]
+        self.assertEqual(self.zones.classify(tips), "left")   # 預設中間帶在 0.5，0.32 屬左鍵
+        self.assertEqual(moved.classify(tips), "outside")     # 教過中間線後，0.32 是空白帶
+        with self.assertRaises(ValueError):                   # 空白帶不能蓋到按鈕中心
+            Zones(self.zones.centers, SIZE, ZoneShape(gap=0.5), gap_center=[0.2, 0.5])
+
+    def test_band_outlines_match_classification(self):
+        for eye in (0, 1):
+            for name, corners in zip(("left", "right"), self.zones.outlines(eye)):
+                inner = corners.mean(axis=0)
+                self.assertEqual(self.zones._eye_zone(eye, inner), name)
+
+    def test_zone_shape_validation(self):
+        for bad in (dict(kind="square"), dict(kind="circle", radius=0.5), dict(gap=1.0),
+                    dict(half_height=0.0), dict(outer=-0.1)):
+            with self.assertRaises(ValueError):
+                ZoneShape(**bad)
 
     def test_teach_rejects_scattered_samples(self):
         left = [((753, 249), (511, 300))] * 3

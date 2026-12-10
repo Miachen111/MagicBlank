@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .button_preview import DEFAULT_LAYOUT, SIZE, load_layout
+from .button_preview import DEFAULT_LAYOUT, SIZE, add_zone_arguments, load_layout, zone_shape_from_args
 from .table_disparity import DEFAULT_PATH as TABLE_PATH, TableDisparity
 from .touch_logic import TouchConfig, TouchStateMachine
 
@@ -55,10 +55,11 @@ def main():
     parser.add_argument("--table", type=Path, default=TABLE_PATH)
     parser.add_argument("--mapping", type=Path, default=Path("data/stereo_mapping.json"))
     parser.add_argument("--max-dy-deviation", type=float, default=25.0)
+    add_zone_arguments(parser)
     args = parser.parse_args()
     mapping = json.loads(args.mapping.read_text(encoding="utf-8"))
     ids = [mapping[s]["camera_id"] for s in ("left", "right")]
-    zones, table = load_layout(args.layout, ids), TableDisparity.load(args.table, ids, SIZE)
+    zones, table = load_layout(args.layout, ids, zone_shape_from_args(args)), TableDisparity.load(args.table, ids, SIZE)
     for path in args.reports:
         result = replay(json.loads(path.read_text(encoding="utf-8")), zones, table, TouchConfig(),
                         args.max_dy_deviation)

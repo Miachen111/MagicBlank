@@ -14,41 +14,113 @@ import numpy as np
 BUTTONS = ("left", "right")
 
 
-class Zones:
-    """每眼各有 left／right 兩個圓形選區；兩眼都落在同一鍵才算命中。"""
+@dataclass(frozen=True)
+class ZoneShape:
+    """選區形狀；長度都以「該眼兩鍵中心距離 D」為單位，換相機距離時不必改數字。
 
-    def __init__(self, centers, image_size):
+    circle：每鍵一個半徑 radius·D 的圓（2026-12-09 原設計，radius 預設 0.25）。
+    band：沿兩鍵中心連線切成「左鍵｜中間空白帶｜右鍵」三段，左右兩段為長方形：
+      中間空白帶寬 gap·D，中心在 Zones 的 gap_center（未教中間線時為兩鍵中點）；
+      每鍵向外延伸到中心外 outer·D；
+      垂直連線方向上下各 half_height·D。
+    """
+
+    kind: str = "band"
+    radius: float = 0.25
+    gap: float = 0.3
+    outer: float = 0.5
+    half_height: float = 0.5
+
+    def __post_init__(self):
+        if self.kind not in ("circle", "band"):
+            raise ValueError("選區形狀只能是 circle 或 band")
+        values = (self.radius, self.gap, self.outer, self.half_height)
+        if not all(math.isfinite(v) and v >= 0 for v in values):
+            raise ValueError("選區參數必須是非負有限數")
+        if self.kind == "circle" and not 0 < self.radius < 0.5:
+            raise ValueError("圓形半徑需介於 0 與 0.5 之間，兩圓才不會重疊")
+        if self.kind == "band" and (self.gap >= 1 or self.half_height <= 0):
+            raise ValueError("空白帶寬需小於兩鍵中心距離，上下範圍需大於 0")
+
+
+class Zones:
+    """每眼各有 left／right 兩個選區（圓形或三段長方形）；兩眼都落在同一鍵才算命中。"""
+
+    def __init__(self, centers, image_size, shape: ZoneShape = ZoneShape(), gap_center=None):
         # centers[eye][button] = (x, y)；eye 0 為左眼、1 為右眼。
         self.centers = np.asarray(centers, dtype=float)
         self.image_size = tuple(image_size)
+        self.shape = shape
         if self.centers.shape != (2, 2, 2) or not np.isfinite(self.centers).all():
             raise ValueError("雙眼的左、右鍵中心格式錯誤")
         if np.any(self.centers < 0) or np.any(self.centers >= self.image_size):
             raise ValueError("按鈕中心超出影像")
-        # 半徑取兩鍵中心距離的四分之一，兩圓之間留出半個間距的空隙。
-        self.radius = np.linalg.norm(self.centers[:, 1] - self.centers[:, 0], axis=1) / 4
-        if np.any(self.radius < 1):
+        self.axis = self.centers[:, 1] - self.centers[:, 0]  # 每眼由左鍵中心指向右鍵中心
+        self.spacing = np.linalg.norm(self.axis, axis=1)
+        if np.any(self.spacing < 4):
             raise ValueError("兩鍵中心無法分辨")
+        self.radius = self.spacing * shape.radius  # 圓形模式的每眼半徑（像素）
+        # 中間空白帶中心在連線上的位置（0＝左鍵中心、1＝右鍵中心），每眼一個值。
+        self.gap_center = np.full(2, 0.5) if gap_center is None else np.asarray(gap_center, dtype=float)
+        if self.gap_center.shape != (2,) or not np.isfinite(self.gap_center).all():
+            raise ValueError("中間線位置格式錯誤")
+        if shape.kind == "band" and (np.any(self.gap_center - shape.gap / 2 <= 0)
+                                     or np.any(self.gap_center + shape.gap / 2 >= 1)):
+            raise ValueError("中間空白帶蓋到按鈕中心；請縮小空白帶寬或重新教中間線")
+
+    def along(self, eye: int, tip) -> float:
+        """指尖投影在兩鍵中心連線上的位置：0＝左鍵中心，1＝右鍵中心。"""
+        offset = np.asarray(tip, dtype=float) - self.centers[eye, 0]
+        return float(offset @ self.axis[eye]) / self.spacing[eye] ** 2
+
+    def _eye_zone(self, eye: int, tip) -> str | None:
+        offset = np.asarray(tip, dtype=float) - self.centers[eye, 0]
+        if self.shape.kind == "circle":
+            for i, name in enumerate(BUTTONS):
+                if np.linalg.norm(np.asarray(tip, dtype=float) - self.centers[eye, i]) <= self.radius[eye]:
+                    return name
+            return None
+        along = self.along(eye, tip)
+        across = abs(float(offset[0] * self.axis[eye, 1] - offset[1] * self.axis[eye, 0])) / self.spacing[eye] ** 2
+        s, mid = self.shape, self.gap_center[eye]
+        if across > s.half_height:
+            return None
+        if -s.outer <= along < mid - s.gap / 2:
+            return "left"
+        if mid + s.gap / 2 < along <= 1 + s.outer:
+            return "right"
+        return None
 
     def classify(self, tips) -> str:
         """tips = (左眼 xy, 右眼 xy)；回傳 left／right／outside／lost。"""
         if any(tip is None for tip in tips):
             return "lost"
-        distances = np.linalg.norm(self.centers - np.asarray(tips, dtype=float)[:, None, :], axis=2)
-        for i, name in enumerate(BUTTONS):
-            if np.all(distances[:, i] <= self.radius):
-                return name
-        return "outside"
+        names = {self._eye_zone(eye, tip) for eye, tip in enumerate(tips)}
+        return names.pop() if len(names) == 1 and None not in names else "outside"
+
+    def outlines(self, eye: int) -> list[np.ndarray]:
+        """band 模式每鍵的四個角點（原圖像素），供預覽畫框。"""
+        s, c0, u = self.shape, self.centers[eye, 0], self.axis[eye]
+        n = np.array([-u[1], u[0]])  # 與連線垂直，長度同 D
+        mid = self.gap_center[eye]
+        spans = ((-s.outer, mid - s.gap / 2), (mid + s.gap / 2, 1 + s.outer))
+        return [np.array([c0 + a * u + h * n for a, h in ((lo, -s.half_height), (hi, -s.half_height),
+                                                          (hi, s.half_height), (lo, s.half_height))])
+                for lo, hi in spans]
 
     @classmethod
     def teach(cls, samples_by_button, image_size) -> "Zones":
-        """samples_by_button = [左鍵樣本, 右鍵樣本]，每筆樣本為 (左眼 xy, 右眼 xy)。"""
+        """samples_by_button = [左鍵樣本, 右鍵樣本]，每筆樣本為 (左眼 xy, 右眼 xy)。
+
+        以較嚴格的圓形範圍檢查樣本是否集中；存檔只存中心，形狀在執行時選。
+        """
         arrays = []
         for name, rows in zip(BUTTONS, samples_by_button):
             if len(rows) < 3:
                 raise ValueError(f"{name} 至少需要三對雙眼指尖")
             arrays.append(np.asarray(rows, dtype=float))
-        zones = cls(np.stack([np.median(rows, axis=0) for rows in arrays], axis=1), image_size)
+        zones = cls(np.stack([np.median(rows, axis=0) for rows in arrays], axis=1), image_size,
+                    ZoneShape(kind="circle"))
         for name, rows in zip(BUTTONS, arrays):
             missed = sum(zones.classify(row) != name for row in rows)
             if missed:

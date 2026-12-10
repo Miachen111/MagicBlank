@@ -18,7 +18,7 @@
 | [dashboard.flows.json](dashboard.flows.json) | Node-RED 內建 WebSocket（`/ws/magicblank`）與 [網頁控制台](../dashboard/README.md) 雙向橋接流程 |
 | [v1.flows.json](v1.flows.json)、[local/v1-session.mjs](local/v1-session.mjs) | 正式 `ghosttouch/v1/*` 三步 Session 握手（s1，`schema_version=1`）＋觸控事件 v2（`schema_version=2`）接收與雙機路由；預設拒絕 `simulated` |
 | [local/v1-device.mjs](local/v1-device.mjs) | Pi 5（`desk-01`）LED 執行端（含軟體模擬與 `libgpiod` `gpioset` 轉接層） |
-| [local/v1-light-device.mjs](local/v1-light-device.mjs) | Pi 4（`light-01`）MG996R 電燈開關執行端骨架（`press_switch` 與供電／角度安全閘門） |
+| [local/v1-light-device.mjs](local/v1-light-device.mjs)、[servo_press.py](servo_press.py) | Pi 4（`light-01`）MG996R 電燈開關執行端（`press_switch`；hardware driver 每次命令執行一次 `servo_press.py`，脈寬與供電確認由環境變數提供） |
 | `pi/` | Pi 5 跨機 Mosquitto 設定與 ACL 範例（[mosquitto.pi.conf.example](pi/mosquitto.pi.conf.example)、[mosquitto.acl.example](pi/mosquitto.acl.example)） |
 
 ### 按鍵行為與協定介面
@@ -28,7 +28,7 @@
 - **`music_control`（預設 `right`）**：按住達 `long_press_ms`（預設 `3000`，由設定決定）立刻切下一首；未滿即放開於 `touch_up` 切換播放／暫停；已切歌放開不再切換；`tracking_lost` 立即取消按壓與長按計時。
 - **Node-RED 管理規範**：流程匯出為 `*.flows.json` 納入 Git，嚴禁提交 `flows_cred.json`、密碼或私人設定；整合匯入前先備份既有流程。
 
-完整本機操作與跨機部署步驟見 [本機練習說明](local/README.md) 與 [交接與實機上線手冊](../docs/HANDOVER.md)。**目前僅完成軟體模擬與單元測試，尚未做實體 LED／MG996R／mp3 整合實測。**
+完整本機操作與跨機部署步驟見 [本機練習說明](local/README.md) 與 [交接與實機上線手冊](../docs/HANDOVER.md)。**2026-12-10 已在 Pi 4 實測：相機按左鍵 → Node-RED → light-01 → MG996R 按一下（見 [TESTING.md](../docs/TESTING.md)）；實體 LED 與 mp3 播放尚未整合。**
 
 ---
 

@@ -18,7 +18,7 @@
 | 正式 s1 三步握手 + v2 觸控接收與雙機路由 | 已同步為觸控 v2，待與視覺端實機對接 | [iot/v1.flows.json](../iot/v1.flows.json)、[iot/local/v1-session.mjs](../iot/local/v1-session.mjs) |
 | Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 範本已完成（A 已於 Pi 5 套用驗證） | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
 | Pi 5（`desk-01`）LED `gpiod` 轉接層 | 轉接程式已完成，待實機確認 chip／OS 後啟用 | [iot/local/v1-executor.mjs](../iot/local/v1-executor.mjs)、[iot/local/v1-device.mjs](../iot/local/v1-device.mjs) |
-| Pi 4（`light-01`）MG996R 執行端骨架（`press_switch`） | 骨架與安全閘門已完成，待實測角度與供電 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
+| Pi 4（`light-01`）MG996R 執行端（`press_switch`） | 已在 Pi 4 實測：電池供電、相機按左鍵可驅動馬達（2026-12-10）；推力是否足以切換電燈開關未測 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
 
 ---
 
@@ -113,11 +113,19 @@
    GHOSTTOUCH_SERVO_DRIVER=simulation \
    node iot/local/v1-light-device.mjs
    ```
-2. 實機量測並與組員確認以下 4 項實測資訊（含先前用組員電腦測試教室電燈開關的紀錄）：
-   - 確認教室電燈開關為單鍵按壓復位（目前 `light_toggle` 每次 `touch_down` 送一次 `action="press_switch"` 給 `light-01`，IoT 不保存燈的狀態）；若改接雙向位置開關再另行調整命令格式；
-   - 使用的 PWM 套件／程式、中立角度、按壓角度與停駐時間（ms）；
-   - Pi 4 實際供電方式（獨立電源或 5V Pin 2）與連續按壓時是否出現欠壓（`vcgencmd get_throttled`）或重啟；
-   - 確認安全後將實測數值記入 [docs/HARDWARE.md](HARDWARE.md) 與 [docs/TESTING.md](TESTING.md)，並在 `v1-light-executor.mjs` 的 `createHardwareServoDriver` 綁定已驗證過的 PWM 驅動後才將 `GHOSTTOUCH_SERVO_DRIVER` 改為 `hardware`。
+2. 啟用實體馬達（2026-12-10 已在 Pi 4 實測，紀錄見 [TESTING.md](TESTING.md)）：
+   - 馬達由外部電池盒供電，電池－要與 Pi 4 GND 共地（目前接實體 34 腳），訊號接 GPIO13（實體 33 腳）。Pi 4 需有系統套件 `python3-lgpio`（`sudo apt install python3-lgpio`）。
+   - 先用 `python3 iot/servo_press.py --rest-us <起點> --press-us <按壓>` 預覽，再加 `--execute` 實際轉一次，目視找出起點與按壓脈寬（目前為 1200／1900 µs）。
+   - 以 hardware driver 啟動。每次命令同步執行一次 `iot/servo_press.py`，脈波送完才回報 applied，失敗則回報 failed：
+     ```bash
+     MQTT_HOST=<Pi5 主機名或 IP> MQTT_USERNAME=light01 MQTT_PASSWORD=<實機密碼> \
+     GHOSTTOUCH_SERVO_DRIVER=hardware GHOSTTOUCH_SERVO_POWER_VERIFIED=true \
+     GHOSTTOUCH_SERVO_GPIO_PIN=13 GHOSTTOUCH_SERVO_REST_US=1200 GHOSTTOUCH_SERVO_PRESS_US=1900 \
+     GHOSTTOUCH_SERVO_HOLD_MS=400 GHOSTTOUCH_SERVO_SETTLE_MS=1000 \
+     node iot/local/v1-light-device.mjs
+     ```
+   - 脈寬限制在 1000～2000 µs，hold／settle 限制在 100～1000 ms，未設定時拒絕啟動。程式無法感測角度、推力或電燈是否切換，`observation` 回報 `servo_commanded`。
+   - 教室電燈開關假設為按一下切換：IoT 不保存燈的狀態。若改用兩段式開關，需另行調整命令格式。
 
 ---
 
@@ -153,4 +161,5 @@ npm.cmd --prefix iot/local run v1-session-check
 - [ ] 決定本地 mp3 播放器所在機器與喇叭接法，並將 `music_control` 輸出掛接至實際播放指令。
 - [ ] 補填兩台 Pi 的 OS／RAM／實際主板電源與相機型號至 [docs/HARDWARE.md](HARDWARE.md)。
 - [ ] 於 Pi 5 完成 `GPIO17` 實體 LED 實測並填入 [docs/TESTING.md](TESTING.md)。
-- [ ] 確認 Pi 5 雲台 Pin 14 共地與 Pi 4 獨立馬達供電方案後，再進行 MG996R 實測與開關按壓驗證。
+- [x] Pi 4 MG996R 改用電池供電並共地，相機按左鍵可驅動馬達（2026-12-10）。
+- [ ] 手持擺臂實際按教室電燈開關，確認推力足夠。

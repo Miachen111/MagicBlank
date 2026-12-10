@@ -88,6 +88,15 @@
 - 紀錄 `data/live-1210-0139.jsonl`：執行中 `sudo systemctl restart mosquitto`，視覺端記錄 disconnected → 新 session_id 的 handshaking → active。該段鏡頭前沒有手（284 幀皆 fingertip_lost），未送觸控事件；按住時斷線的情境尚未實測。
 - 未接 Node-RED、Pi 4 或任何設備。
 
+## 2026-12-10｜Node-RED v1 流程、Pi 4 MG996R 與相機按左鍵端到端
+
+- Pi 5：系統 nodejs 20.19.2 不符合 Node-RED 5.0.10 需求（≥22.9），改用官方 tarball 的 Node v22.24.0 裝在 `~/.local/node22`（已核對 SHA256，不動系統 Node）。`iot/local` 執行 `npm run node-red`，透過 admin API 部署 `iot/v1.flows.json`，Broker 節點用 nodered 帳號（帳密只存在 `data/node-red-local`）。`v1-session-check.mjs` 只支援匿名連線，所以沒有在 Pi 的 Broker 上執行。
+- Pi 4（Debian 13、Node v24.21.0）：clone repo 後在 `iot/local` 執行 `npm ci`，light-01 以 light01 帳號連 `magicblank.local`。先用 simulation driver 跨機收到 `press_switch`。
+- MG996R 接線改為：4 × AA 鹼性電池盒＋→馬達紅線，電池－→馬達棕線，並在麵包板同一條負極軌拉線到 Pi 4 實體 34 腳（GND）共地；訊號仍接 GPIO13（實體 33 腳）。第一次忘記接共地，`servo_button.py test --execute` 馬達完全不動；此時 `diagnose_signal.py` 讀回 GPIO13 有 40 個脈波，中位數 1449 µs、19.998 ms（軟體輪詢讀回，不是馬達端量測）。接好共地後，1500→1650→1500 µs 跑了兩次：擺臂會轉過去，也會回到起點，第二次起點沒有移動（操作者目視）。脈寬加大時擺臂往下。依操作者要求加大角度，試過 1500↔1750、1300↔1800，最後選定 **rest 1200 µs、press 1900 µs**，hold 400 ms、settle 1000 ms。各次執行後 `vcgencmd get_throttled` 都是 0x0。
+- 改為 hardware driver（`iot/servo_press.py`）後，用 `vision.mqtt_publisher` 送合成的左鍵 touch_down／touch_up：Pi 4 回報 `APPLIED … press_switch (servo_commanded)`，操作者目視馬達按一下再回到原位。之後操作者用 `vision.button_preview --web 8081 --mqtt` 在桌上實際按左鍵，回報「很 OK」；按壓次數、誤觸與延遲沒有記錄。
+- 限制：程式無法感測角度、推力或電燈是否真的切換。擺臂由人拿著靠在開關上，推力是否足以切換教室電燈開關尚未測試。電池電量下降對推力的影響沒有量測。
+- 音響（3.5 mm 音訊、USB 供電）：Pi 5 沒有類比音訊輸出，所以改接 Pi 4。Pi 4 用 `aplay -D plughw:CARD=Headphones` 播放測試音，操作者有聽到。播放器還沒接到 `music_control`。
+
 ## 單次測試模板
 
 - 日期／操作者／commit：

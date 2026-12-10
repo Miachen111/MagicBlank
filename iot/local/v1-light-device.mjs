@@ -1,4 +1,4 @@
-// v1 Pi 4 (light-01) MG996R light-switch executor daemon (simulation skeleton until hardware verified).
+// v1 Pi 4 (light-01) MG996R light-switch executor daemon (simulation by default; hardware via iot/servo_press.py).
 import mqtt from 'mqtt';
 import { randomUUID } from 'node:crypto';
 import { readMqttConfig } from './mqtt-config.mjs';
@@ -23,13 +23,13 @@ try {
     ? createSimulationServoDriver()
     : driverKind === 'hardware'
       ? createHardwareServoDriver({
-          pin: process.env.GHOSTTOUCH_SERVO_GPIO_PIN,
-          minAngle: process.env.GHOSTTOUCH_SERVO_MIN_ANGLE,
-          maxAngle: process.env.GHOSTTOUCH_SERVO_MAX_ANGLE,
-          neutralAngle: process.env.GHOSTTOUCH_SERVO_NEUTRAL_ANGLE,
-          pressAngle: process.env.GHOSTTOUCH_SERVO_PRESS_ANGLE,
-          holdMs: process.env.GHOSTTOUCH_SERVO_HOLD_MS,
+          pin: process.env.GHOSTTOUCH_SERVO_GPIO_PIN ?? 13,
+          restUs: process.env.GHOSTTOUCH_SERVO_REST_US,
+          pressUs: process.env.GHOSTTOUCH_SERVO_PRESS_US,
+          holdMs: process.env.GHOSTTOUCH_SERVO_HOLD_MS ?? 400,
+          settleMs: process.env.GHOSTTOUCH_SERVO_SETTLE_MS ?? 1000,
           powerVerified: process.env.GHOSTTOUCH_SERVO_POWER_VERIFIED,
+          python: process.env.GHOSTTOUCH_SERVO_PYTHON,
         })
       : (() => { throw new Error('GHOSTTOUCH_SERVO_DRIVER 僅支援 simulation 或 hardware'); })();
 
@@ -69,7 +69,8 @@ try {
   console.log(`READY: v1 light-01 Servo executor (${mqttConfig.deviceId}); driver=${driver.observation}; allowSimulated=${allowSimulated}; broker=${mqttConfig.host}:${mqttConfig.port}`);
   console.log(`COMMAND: ${commandTopic}`);
   console.log(`STATE: ${stateTopic}`);
-  console.log('Simulation skeleton only until Pi 4 power & MG996R angles are verified. Ctrl+C to stop.');
+  if (driver.config) console.log(`SERVO: GPIO${driver.config.pin} ${driver.config.restUs}→${driver.config.pressUs}→${driver.config.restUs} µs, hold ${driver.config.holdMs} ms, settle ${driver.config.settleMs} ms`);
+  console.log('Ctrl+C to stop.');
   process.once('SIGINT', () => { void shutdown(); });
   process.once('SIGTERM', () => { void shutdown(); });
 } catch (error) {

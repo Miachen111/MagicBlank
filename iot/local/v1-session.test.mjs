@@ -273,8 +273,12 @@ test('Pi 5 gpiod 驅動正確產生 v2／v1 gpioset 指令並誠實回報 gpio_c
 });
 
 test('Pi 4 light-01 MG996R 安全參數閘門與拒收 simulated 命令', () => {
-  assert.throws(() => validateServoSafetyConfig({ pin: 13, minAngle: 0, maxAngle: 180, neutralAngle: 90, pressAngle: 120, holdMs: 300, powerVerified: false }), /供電安全/);
-  assert.throws(() => createHardwareServoDriver({ pin: 13, minAngle: 0, maxAngle: 180, neutralAngle: 90, pressAngle: 120, holdMs: 300, powerVerified: true }), /尚未綁定實機 PWM/);
+  const servo = { pin: 13, restUs: 1200, pressUs: 1900, holdMs: 400, settleMs: 1000, powerVerified: true };
+  assert.throws(() => validateServoSafetyConfig({ ...servo, powerVerified: false }), /供電安全/);
+  assert.throws(() => validateServoSafetyConfig({ ...servo, restUs: undefined }), /不可猜測/);
+  assert.throws(() => validateServoSafetyConfig({ ...servo, pressUs: 2100 }), /不可猜測/);
+  assert.throws(() => validateServoSafetyConfig({ ...servo, pressUs: 1200 }), /不可相同/);
+  assert.throws(() => validateServoSafetyConfig({ ...servo, holdMs: 3000 }), /HOLD_MS/);
 
   const lightExec = createV1LightExecutor({ deviceId: 'light-01', now: () => 60001 });
   const simRejected = lightExec.receive({
@@ -283,4 +287,38 @@ test('Pi 4 light-01 MG996R 安全參數閘門與拒收 simulated 命令', () => 
   });
   assert.equal(simRejected.state.result, 'rejected');
   assert.equal(simRejected.state.error, 'SIMULATED_NOT_ALLOWED');
+});
+
+test('Pi 4 light-01 hardware driver 每次命令同步執行一次 servo_press.py，失敗不回報 applied', () => {
+  const calls = [];
+  let status = 0;
+  const run = (cmd, args, opts) => { calls.push({ cmd, args, opts }); return { status, stdout: '', stderr: status ? '按壓失敗：GPIO busy\n' : '' }; };
+  const driver = createHardwareServoDriver(
+    { pin: '13', restUs: '1200', pressUs: '1900', holdMs: '400', settleMs: '1000', powerVerified: 'true' },
+    { python: 'python3', run },
+  );
+  assert.equal(driver.observation, 'servo_commanded');
+  const exec = createV1LightExecutor({ deviceId: 'light-01', driver, now: () => 1 });
+  const cmd = (n) => ({
+    schema_version: 1, command_id: `cmd-hw-${n}`, device_id: 'light-01', session_id: 's-hw',
+    trigger_seq: n, source: 'vision', device: 'servo', action: 'press_switch', value: 'press', timestamp_ms: 0,
+  });
+
+  const ok = exec.receive(cmd(1));
+  assert.equal(ok.state.result, 'applied');
+  assert.equal(ok.state.observation, 'servo_commanded');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, 'python3');
+  assert.match(calls[0].args[0], /iot[\\/]servo_press\.py$/);
+  assert.deepEqual(calls[0].args.slice(1), ['--execute', '--gpio', '13', '--rest-us', '1200', '--press-us', '1900', '--hold-ms', '400', '--settle-ms', '1000']);
+  assert.ok(calls[0].opts.timeout >= 2400);
+
+  assert.equal(exec.receive(cmd(1)).duplicate, true);
+  assert.equal(calls.length, 1, '重複命令不可再按一次');
+
+  status = 1;
+  const failed = exec.receive(cmd(2));
+  assert.equal(failed.state.result, 'failed');
+  assert.equal(failed.state.error, 'DRIVER_FAILURE');
+  assert.match(failed.error, /GPIO busy/);
 });

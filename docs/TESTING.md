@@ -137,6 +137,16 @@
   - 操作者評語「好很多」，決定維持空白帶寬度。
 - 限制：未錄影，每段次數依操作者口述與紀錄分段對照；延遲未量。
 
+## 2026-12-11｜Pi 5 GPIO17 實體 LED（desk-01 驅動，未接按鈕）
+
+- 接線：LED 正極串 330Ω 電阻接 GPIO17（實體 11 腳），負極接 GND（實體 6 腳），由操作者接好。Pi 5 系統工具 libgpiod `gpioset` v2.2.1；`gpiodetect` 顯示 40 腳排針的 GPIO 在 `gpiochip0 [pinctrl-rp1]`。
+- 先以 `gpioset -c gpiochip0 -t0 17=1` 直接設高：`pinctrl get 17` 讀回 `op dh … hi`，gpioset 結束後電位仍保持，操作者目視 LED 亮。
+- 再啟動 B 的 desk-01 驅動 `iot/local/v1-device.mjs`（`GHOSTTOUCH_LED_DRIVER=gpio`、`GHOSTTOUCH_GPIO_CHIP=gpiochip0`、`GHOSTTOUCH_LED_GPIO_PIN=17`、`GHOSTTOUCH_GPIOD_API=v2`，desk01 帳號連本機 Broker），以 nodered 帳號手動送 d1 命令 `device=led, action=set`：
+  - value=false → 驅動回報 `APPLIED … LED=false (gpio_commanded)`，`pinctrl` 讀回 lo，操作者目視熄滅。
+  - value=true → `APPLIED … LED=true`，讀回 hi，操作者目視亮起。
+  - 最後再送 false 關燈並停止驅動。
+- 限制：命令為手動送出，**不是由按鈕觸發**；目前 v2 流程沒有按鈕對應 LED（見 DECISIONS D13）。LED 亮滅由操作者目視，驅動只能回報已下指令（gpio_commanded）。
+
 ## 單次測試模板
 
 - 日期／操作者／commit：

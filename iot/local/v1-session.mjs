@@ -1,10 +1,16 @@
-// v1 formal session handshake (draft s1) + dual-device mapping (desk-01 LED & light-01 Servo) + command tracking core.
+// Formal v1 session handshake (draft s1) + v2 touch event validation/mapping
+// (light-01 MG996R press_switch & music_control short/long press) + command tracking core.
 // Hardware-independent and cross-machine clock-skew safe (uses receiver monotonic clock only).
 import { randomUUID } from 'node:crypto';
-import { hitTest } from '../simulation.mjs';
+import {
+  DEFAULT_LONG_PRESS_MS,
+  VALID_ACTIONS,
+  assertButtonsConfig,
+  assertTouchEventV2,
+  findButtonByZone,
+  hasExactFields,
+} from '../simulation.mjs';
 
-const touchFields = ['schema_version', 'device_id', 'session_id', 'seq', 'timestamp_ms',
-  'source', 'mode', 'event', 'x', 'y', 'distance_mm', 'confidence'];
 const helloFields = ['schema_version', 'device_id', 'session_id', 'source', 'mode', 'timestamp_ms'];
 const readyFields = ['schema_version', 'device_id', 'session_id', 'source', 'handshake_nonce', 'expires_in_ms', 'timestamp_ms'];
 const ackFields = ['schema_version', 'device_id', 'session_id', 'source', 'handshake_nonce', 'timestamp_ms'];
@@ -13,12 +19,9 @@ const commandFields = ['schema_version', 'command_id', 'device_id', 'session_id'
 const stateFields = ['schema_version', 'command_id', 'device_id', 'session_id',
   'source', 'result', 'reported_state', 'observation', 'error', 'timestamp_ms'];
 const VALID_OBSERVATIONS = new Set(['simulation', 'gpio_commanded']);
+const ACTIONS = new Set(VALID_ACTIONS);
 
-const finite = (value, max = Infinity) => typeof value === 'number'
-  && Number.isFinite(value) && value >= 0 && value <= max;
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
-const hasFields = (value, fields) => value && typeof value === 'object' && !Array.isArray(value)
-  && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
 
 function checkSource(source, allowSimulated) {
@@ -30,28 +33,13 @@ function checkSource(source, allowSimulated) {
   }
 }
 
-export function assertV1TouchEvent(event, { allowSimulated = false } = {}) {
-  requireValue(hasFields(event, touchFields), '觸控事件欄位不符 v1');
-  requireValue(event.schema_version === 1, '無效 schema_version');
-  requireValue(nonEmpty(event.device_id) && nonEmpty(event.session_id), '無效 device_id 或 session_id');
-  requireValue(Number.isSafeInteger(event.seq) && event.seq >= 1, '無效 seq');
-  requireValue(Number.isSafeInteger(event.timestamp_ms) && event.timestamp_ms >= 0, '無效 timestamp_ms');
+export function assertV2TouchEvent(event, { allowSimulated = false } = {}) {
+  assertTouchEventV2(event);
   checkSource(event.source, allowSimulated);
-  requireValue(['surface_touch', 'pinch'].includes(event.mode), '無效 mode');
-  requireValue(['hover', 'touch_down', 'touch_up', 'tracking_lost'].includes(event.event), '無效 event');
-  if (event.event === 'tracking_lost') {
-    requireValue(['x', 'y', 'distance_mm', 'confidence'].every(key => event[key] === null), 'tracking_lost 必須清空量測欄位');
-    return;
-  }
-  requireValue(finite(event.x, 1) && finite(event.y, 1), '無效座標');
-  requireValue(event.confidence === null || finite(event.confidence, 1), '無效 confidence');
-  requireValue(event.distance_mm === null || finite(event.distance_mm), '無效 distance_mm');
-  requireValue(!(event.mode === 'surface_touch' && event.event === 'touch_down' && event.distance_mm === null),
-    'surface_touch 的 touch_down 必須有有效 distance_mm');
 }
 
 export function assertHandshakeHello(msg, { allowSimulated = false } = {}) {
-  requireValue(hasFields(msg, helloFields), 'hello 欄位不符');
+  requireValue(hasExactFields(msg, helloFields), 'hello 欄位不符');
   requireValue(msg.schema_version === 1, '無效版本');
   requireValue(nonEmpty(msg.device_id) && nonEmpty(msg.session_id), '無效 device_id 或 session_id');
   checkSource(msg.source, allowSimulated);
@@ -60,7 +48,7 @@ export function assertHandshakeHello(msg, { allowSimulated = false } = {}) {
 }
 
 export function assertHandshakeReady(msg, { allowSimulated = false } = {}) {
-  requireValue(hasFields(msg, readyFields), 'ready 欄位不符');
+  requireValue(hasExactFields(msg, readyFields), 'ready 欄位不符');
   requireValue(msg.schema_version === 1, '無效版本');
   requireValue(nonEmpty(msg.device_id) && nonEmpty(msg.session_id) && nonEmpty(msg.handshake_nonce), '無效識別欄位');
   checkSource(msg.source, allowSimulated);
@@ -69,7 +57,7 @@ export function assertHandshakeReady(msg, { allowSimulated = false } = {}) {
 }
 
 export function assertHandshakeAck(msg, { allowSimulated = false } = {}) {
-  requireValue(hasFields(msg, ackFields), 'ack 欄位不符');
+  requireValue(hasExactFields(msg, ackFields), 'ack 欄位不符');
   requireValue(msg.schema_version === 1, '無效版本');
   requireValue(nonEmpty(msg.device_id) && nonEmpty(msg.session_id) && nonEmpty(msg.handshake_nonce), '無效識別欄位');
   checkSource(msg.source, allowSimulated);
@@ -77,7 +65,7 @@ export function assertHandshakeAck(msg, { allowSimulated = false } = {}) {
 }
 
 export function assertV1Command(command, { allowSimulated = false } = {}) {
-  requireValue(hasFields(command, commandFields), 'command 欄位不符');
+  requireValue(hasExactFields(command, commandFields), 'command 欄位不符');
   requireValue(command.schema_version === 1, '無效版本');
   for (const field of ['command_id', 'device_id', 'session_id']) {
     requireValue(nonEmpty(command[field]), `無效 ${field}`);
@@ -89,15 +77,15 @@ export function assertV1Command(command, { allowSimulated = false } = {}) {
     requireValue(command.action === 'set', 'LED 僅支援 set');
     requireValue(typeof command.value === 'boolean', 'LED value 必須為布林值');
   } else if (command.device === 'servo') {
-    requireValue(command.action === 'set_preset', 'Servo 僅支援 set_preset');
-    requireValue(nonEmpty(command.value), 'Servo preset 名稱不可為空');
+    requireValue(command.action === 'press_switch', 'Servo 僅支援 press_switch');
+    requireValue(command.value === 'press', 'Servo press_switch 的 value 必須為 press');
   } else {
     throw new Error('不支援的 device 類型（僅支援 led 或 servo）');
   }
 }
 
 export function assertV1State(state, { allowSimulated = false, device = 'led' } = {}) {
-  requireValue(hasFields(state, stateFields), 'state 欄位不符');
+  requireValue(hasExactFields(state, stateFields), 'state 欄位不符');
   requireValue(state.schema_version === 1, '無效版本');
   for (const field of ['command_id', 'device_id', 'session_id']) {
     requireValue(nonEmpty(state[field]), `無效 ${field}`);
@@ -107,16 +95,16 @@ export function assertV1State(state, { allowSimulated = false, device = 'led' } 
   requireValue(VALID_OBSERVATIONS.has(state.observation), '無效 observation（僅接受 simulation 或 gpio_commanded）');
   requireValue(Number.isSafeInteger(state.timestamp_ms) && state.timestamp_ms >= 0, '無效 timestamp_ms');
   if (device === 'servo') {
-    requireValue(hasFields(state.reported_state, ['preset']), '無效 Servo reported_state');
-    requireValue(state.reported_state.preset === null || nonEmpty(state.reported_state.preset), '無效 Servo preset 狀態');
+    requireValue(hasExactFields(state.reported_state, ['action']), '無效 Servo reported_state');
+    requireValue(state.reported_state.action === null || state.reported_state.action === 'press_switch', '無效 Servo action 狀態');
     if (state.result === 'applied') {
-      requireValue(nonEmpty(state.reported_state.preset) && state.error === null, 'applied 須有確定 preset 且 error 為 null');
+      requireValue(state.reported_state.action === 'press_switch' && state.error === null, 'applied 須回報 action=press_switch 且 error 為 null');
     } else {
       requireValue(nonEmpty(state.error), 'rejected／failed 必須提供錯誤代碼');
     }
     return;
   }
-  requireValue(hasFields(state.reported_state, ['led']), '無效 reported_state');
+  requireValue(hasExactFields(state.reported_state, ['led']), '無效 reported_state');
   requireValue(state.reported_state.led === null || typeof state.reported_state.led === 'boolean', '無效 LED 狀態');
   if (state.result === 'applied') {
     requireValue(typeof state.reported_state.led === 'boolean' && state.error === null, 'applied 須有確定狀態且 error 為 null');
@@ -133,7 +121,7 @@ export function assertV1Pair(command, state, options = {}) {
   }
   if (state.result === 'applied') {
     if (command.device === 'servo') {
-      requireValue(state.reported_state.preset === command.value, '回報 Servo preset 與命令值不符');
+      requireValue(state.reported_state.action === command.action, '回報 Servo action 與命令不符');
     } else {
       requireValue(state.reported_state.led === command.value, '回報狀態與命令值不符');
     }
@@ -152,12 +140,15 @@ export function createV1Receiver(buttons, {
   timestampNow = Date.now,
   newId = randomUUID,
 } = {}) {
+  assertButtonsConfig({ schema_version: 2, buttons });
+  let currentButtons = buttons;
   let online = false;
   let pendingHandshake = null;
   let active = null;
   let pendingCommand = null;
   let led = null;
-  let lightPreset = null;
+  let lastLightCommandId = null;
+  let lastMusicAction = null;
   const retiredSessions = new Set();
   const knownTriggers = new Map();
 
@@ -167,13 +158,22 @@ export function createV1Receiver(buttons, {
     text,
   });
 
-  const result = ({ verdict, message, ready = null, command = null, lightCommand = null, code = null }) => ({
+  const result = ({
+    verdict,
+    message,
+    ready = null,
+    command = null,
+    lightCommand = null,
+    musicAction = null,
+    code = null,
+  }) => ({
     verdict,
     code,
     message: `${verdict}: ${message}`,
     ready,
     command,
     lightCommand,
+    musicAction,
     nodeStatus: statusOf(verdict, `${verdict}: ${message}`),
   });
 
@@ -183,13 +183,39 @@ export function createV1Receiver(buttons, {
     }
   }
 
+  function checkMusicLongPress() {
+    if (!online || !active || !active.press) return null;
+    const { press } = active;
+    if (press.action !== 'music_control' || press.longPressFired) return null;
+    if (monotonicNow() - press.startedAt >= press.longPressMs) {
+      press.longPressFired = true;
+      const musicAction = {
+        type: 'next_track',
+        device_id: deviceId,
+        session_id: active.sessionId,
+        source: active.source,
+        zone: press.zone,
+        press_id: press.pressId,
+        trigger_seq: press.triggerSeq,
+        timestamp_ms: timestampNow(),
+      };
+      lastMusicAction = musicAction;
+      return result({
+        verdict: 'PASS',
+        code: 'MUSIC_NEXT_TRACK',
+        musicAction,
+        message: `音樂鍵長按達 ${press.longPressMs} ms，立即切下一首 (zone=${press.zone}, press_id=${press.pressId})`,
+      });
+    }
+    return null;
+  }
+
   function expireCommand() {
     clearExpiredHandshake();
     if (pendingCommand && monotonicNow() >= pendingCommand.deadline) {
       const { command } = pendingCommand;
       pendingCommand = null;
-      if (command.device === 'servo') lightPreset = null;
-      else led = null;
+      if (command.device === 'led') led = null;
       return result({ verdict: 'FAIL', code: 'COMMAND_TIMEOUT', message: `回報逾時，設備狀態未知 (${command.command_id})` });
     }
     return null;
@@ -201,10 +227,14 @@ export function createV1Receiver(buttons, {
     active = null;
     pendingCommand = null;
     led = null;
-    lightPreset = null;
   }
 
   return {
+    setButtons(nextButtons) {
+      assertButtonsConfig({ schema_version: 2, buttons: nextButtons });
+      currentButtons = nextButtons;
+    },
+
     snapshot: () => ({
       online,
       deviceId,
@@ -214,9 +244,11 @@ export function createV1Receiver(buttons, {
       activeSource: active?.source ?? null,
       pendingHandshakeSessionId: pendingHandshake?.sessionId ?? null,
       pendingCommandId: pendingCommand?.command.command_id ?? null,
-      pressedId: active?.pressedId ?? null,
+      pressedZone: active?.press?.zone ?? null,
+      pressId: active?.press?.pressId ?? null,
       led,
-      lightPreset,
+      lastLightCommandId,
+      lastMusicAction,
       retiredCount: retiredSessions.size,
     }),
 
@@ -233,7 +265,7 @@ export function createV1Receiver(buttons, {
       }
       return result({
         verdict: 'INFO',
-        message: `MQTT 已連線，等待 v1 握手 (${allowSimulated ? '測試模式允許 simulated' : '僅接受 vision'})`,
+        message: `MQTT 已連線，等待 s1 握手並接收 v2 觸控 (${allowSimulated ? '測試模式允許 simulated' : '僅接受 vision'})`,
       });
     },
 
@@ -302,9 +334,9 @@ export function createV1Receiver(buttons, {
         mode: pendingHandshake.mode,
         nonce: pendingHandshake.nonce,
         lastSeq: 0,
+        lastPressId: 0,
         armed: false,
-        pressed: false,
-        pressedId: null,
+        press: null,
       };
       pendingHandshake = null;
       pendingCommand = null;
@@ -320,7 +352,7 @@ export function createV1Receiver(buttons, {
       if (expired) return expired;
       if (!online) return result({ verdict: 'REJECTED', code: 'MQTT_OFFLINE', message: 'MQTT 離線' });
       if (retain) return result({ verdict: 'REJECTED', code: 'RETAINED_NOT_ALLOWED', message: '拒絕 retained 觸控事件' });
-      try { assertV1TouchEvent(event, { allowSimulated }); }
+      try { assertV2TouchEvent(event, { allowSimulated }); }
       catch (err) { return result({ verdict: 'REJECTED', code: err.code ?? 'INVALID_EVENT', message: err.message }); }
       if (event.device_id !== deviceId) return result({ verdict: 'REJECTED', code: 'WRONG_DEVICE', message: '不是目前桌面' });
       if (!active) return result({ verdict: 'REJECTED', code: 'NO_ACTIVE_SESSION', message: '尚未完成 session 握手' });
@@ -333,39 +365,140 @@ export function createV1Receiver(buttons, {
       if (event.seq <= active.lastSeq) {
         return result({ verdict: 'REJECTED', code: 'DUPLICATE_OR_OUT_OF_ORDER', message: '重複或倒序 seq' });
       }
+
+      const modeChanged = active.mode !== event.mode;
+      const effectivePress = modeChanged ? null : active.press;
+
+      if (event.event === 'touch_down') {
+        if (effectivePress !== null) {
+          return result({ verdict: 'REJECTED', code: 'ALREADY_PRESSED', message: '前一次按壓尚未結束，拒絕重複 touch_down' });
+        }
+        if (event.press_id <= active.lastPressId) {
+          return result({ verdict: 'REJECTED', code: 'INVALID_PRESS_ID', message: 'press_id 必須嚴格遞增' });
+        }
+      } else if (event.event === 'touch_up') {
+        if (!effectivePress || event.press_id !== effectivePress.pressId || event.zone !== effectivePress.zone) {
+          return result({ verdict: 'REJECTED', code: 'PRESS_MISMATCH', message: 'touch_up 與進行中的 press_id 或 zone 不符' });
+        }
+      } else if (event.event === 'tracking_lost') {
+        const expectedPressId = effectivePress ? effectivePress.pressId : null;
+        if (event.press_id !== expectedPressId) {
+          return result({ verdict: 'REJECTED', code: 'PRESS_MISMATCH', message: 'tracking_lost 的 press_id 與進行中按壓不符' });
+        }
+      }
+
       active.lastSeq = event.seq;
-      if (active.mode !== event.mode) {
+      if (modeChanged) {
         active.mode = event.mode;
         active.armed = false;
-        active.pressed = false;
-        active.pressedId = null;
+        active.press = null;
       }
+
       if (event.event === 'tracking_lost') {
         active.armed = false;
-        active.pressed = false;
-        active.pressedId = null;
-        return result({ verdict: 'INFO', message: '追蹤遺失，已取消按壓' });
+        active.press = null;
+        return result({ verdict: 'INFO', message: '追蹤遺失，已取消按壓與長按計時' });
       }
+
       if (event.event === 'touch_up') {
-        active.pressed = false;
-        active.pressedId = null;
+        const longTriggered = checkMusicLongPress();
+        const finished = active.press;
+        active.press = null;
         active.armed = true;
+        if (longTriggered) return longTriggered;
+        if (finished.action === 'music_control') {
+          if (finished.longPressFired) {
+            return result({ verdict: 'INFO', message: '本次長按已切歌，放開不再切換播放／暫停' });
+          }
+          const musicAction = {
+            type: 'play_pause',
+            device_id: deviceId,
+            session_id: active.sessionId,
+            source: active.source,
+            zone: finished.zone,
+            press_id: finished.pressId,
+            trigger_seq: event.seq,
+            timestamp_ms: timestampNow(),
+          };
+          lastMusicAction = musicAction;
+          return result({
+            verdict: 'PASS',
+            code: 'MUSIC_PLAY_PAUSE',
+            musicAction,
+            message: `音樂鍵短按放開，切換播放／暫停 (zone=${finished.zone}, press_id=${finished.pressId})`,
+          });
+        }
         return result({ verdict: 'INFO', message: '已釋放按壓' });
       }
+
       if (event.event === 'hover') {
-        if (!active.pressed) active.armed = true;
-        return result({ verdict: 'INFO', message: '更新游標／已建立追蹤' });
+        if (!active.press) {
+          active.armed = true;
+          return result({ verdict: 'INFO', message: '更新游標／已建立追蹤' });
+        }
+        const longTriggered = checkMusicLongPress();
+        return longTriggered ?? result({ verdict: 'INFO', message: '按壓中更新游標' });
       }
-      if (!active.armed || active.pressed) {
+
+      // touch_down
+      if (!active.armed) {
         return result({ verdict: 'REJECTED', code: 'NOT_ARMED', message: '尚未建立追蹤或尚未解除原按壓' });
       }
-      active.pressed = true;
-      const button = hitTest(buttons, event.x, event.y);
-      if (!button) return result({ verdict: 'INFO', message: '按下於按鈕區域外' });
-      if (!button.enabled) return result({ verdict: 'INFO', code: 'BUTTON_DISABLED', message: `按鈕停用 (${button.id})` });
-      if (!['led_on', 'led_off', 'servo_preset'].includes(button.action)) {
+
+      active.lastPressId = event.press_id;
+      const button = findButtonByZone(currentButtons, event.zone);
+      if (!button) {
+        active.press = {
+          pressId: event.press_id, zone: event.zone, action: null,
+          triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
+        };
+        return result({ verdict: 'INFO', code: 'UNKNOWN_ZONE', message: `找不到 zone 設定 (${event.zone})` });
+      }
+      if (!button.enabled) {
+        active.press = {
+          pressId: event.press_id, zone: event.zone, action: null,
+          triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
+        };
+        return result({ verdict: 'INFO', code: 'BUTTON_DISABLED', message: `按鈕停用 (${button.zone})` });
+      }
+      if (!ACTIONS.has(button.action)) {
+        active.press = {
+          pressId: event.press_id, zone: event.zone, action: null,
+          triggerSeq: event.seq, startedAt: monotonicNow(), longPressMs: 0, longPressFired: false,
+        };
         return result({ verdict: 'INFO', code: 'UNSUPPORTED_ACTION', message: `不支援的動作 (${button.action})` });
       }
+
+      if (button.action === 'music_control') {
+        const longPressMs = Number.isSafeInteger(button.long_press_ms) && button.long_press_ms > 0
+          ? button.long_press_ms
+          : DEFAULT_LONG_PRESS_MS;
+        active.press = {
+          pressId: event.press_id,
+          zone: event.zone,
+          action: 'music_control',
+          triggerSeq: event.seq,
+          startedAt: monotonicNow(),
+          longPressMs,
+          longPressFired: false,
+        };
+        return result({
+          verdict: 'INFO',
+          code: 'MUSIC_HOLDING',
+          message: `音樂鍵按住中（達 ${longPressMs} ms 切下一首，短按放開播／暫停）`,
+        });
+      }
+
+      // light_toggle: send one press_switch command to light-01 without storing lamp state.
+      active.press = {
+        pressId: event.press_id,
+        zone: event.zone,
+        action: 'light_toggle',
+        triggerSeq: event.seq,
+        startedAt: monotonicNow(),
+        longPressMs: 0,
+        longPressFired: true,
+      };
       const triggerKey = JSON.stringify([deviceId, active.sessionId, event.seq]);
       if (knownTriggers.has(triggerKey)) {
         return result({ verdict: 'REJECTED', code: 'TRIGGER_ALREADY_USED', message: '重複觸發序號' });
@@ -376,48 +509,25 @@ export function createV1Receiver(buttons, {
       if (knownTriggers.size >= maxCommands) {
         return result({ verdict: 'FAIL', code: 'CACHE_FULL', message: '命令紀錄已滿，請重啟接收端' });
       }
-      active.pressedId = button.id;
 
-      if (button.action === 'servo_preset') {
-        const lightCommand = {
-          schema_version: 1,
-          command_id: `cmd-${newId()}`,
-          device_id: lightDeviceId,
-          session_id: active.sessionId,
-          trigger_seq: event.seq,
-          source: active.source,
-          device: 'servo',
-          action: 'set_preset',
-          value: 'default',
-          timestamp_ms: timestampNow(),
-        };
-        knownTriggers.set(triggerKey, lightCommand.command_id);
-        pendingCommand = { command: lightCommand, deadline: monotonicNow() + commandTimeoutMs };
-        return result({
-          verdict: 'WAIT',
-          lightCommand,
-          message: `等待 ${lightDeviceId} Servo 回報 (${lightCommand.command_id})`,
-        });
-      }
-
-      const command = {
+      const lightCommand = {
         schema_version: 1,
         command_id: `cmd-${newId()}`,
-        device_id: deviceId,
+        device_id: lightDeviceId,
         session_id: active.sessionId,
         trigger_seq: event.seq,
         source: active.source,
-        device: 'led',
-        action: 'set',
-        value: button.action === 'led_on',
+        device: 'servo',
+        action: 'press_switch',
+        value: 'press',
         timestamp_ms: timestampNow(),
       };
-      knownTriggers.set(triggerKey, command.command_id);
-      pendingCommand = { command, deadline: monotonicNow() + commandTimeoutMs };
+      knownTriggers.set(triggerKey, lightCommand.command_id);
+      pendingCommand = { command: lightCommand, deadline: monotonicNow() + commandTimeoutMs };
       return result({
         verdict: 'WAIT',
-        command,
-        message: `等待 LED ${command.value ? '開' : '關'}回報 (${command.command_id})`,
+        lightCommand,
+        message: `等待 ${lightDeviceId} 按壓開關回報 (${lightCommand.command_id})`,
       });
     },
 
@@ -433,19 +543,18 @@ export function createV1Receiver(buttons, {
       try { assertV1Pair(cmd, state, { allowSimulated }); }
       catch (err) {
         pendingCommand = null;
-        if (cmd.device === 'servo') lightPreset = null;
-        else led = null;
+        if (cmd.device === 'led') led = null;
         return result({ verdict: 'FAIL', code: 'INVALID_STATE', message: `回報格式／狀態錯誤：${err.message}` });
       }
       pendingCommand = null;
       if (cmd.device === 'servo') {
-        lightPreset = state.reported_state.preset;
         if (state.result !== 'applied') {
           return result({ verdict: 'FAIL', code: state.error, message: `${cmd.device_id} 執行端${state.result === 'rejected' ? '拒絕' : '失敗'}：${state.error}` });
         }
+        lastLightCommandId = state.command_id;
         return result({
           verdict: 'PASS',
-          message: `${cmd.device_id} Servo preset=${lightPreset} (${state.observation}，${state.command_id})`,
+          message: `${cmd.device_id} 已完成按壓開關 (${state.observation}，${state.command_id})`,
         });
       }
       led = state.reported_state.led;
@@ -458,6 +567,10 @@ export function createV1Receiver(buttons, {
       });
     },
 
-    sweep: expireCommand,
+    sweep() {
+      const music = checkMusicLongPress();
+      if (music) return music;
+      return expireCommand();
+    },
   };
 }

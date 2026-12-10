@@ -3,7 +3,7 @@ import mqtt from 'mqtt';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { validateSimulatedEvent } from '../simulation.mjs';
+import { assertButtonsConfig, validateEventSequence, validateSimulatedEvent } from '../simulation.mjs';
 
 const host = process.env.MQTT_HOST ?? '127.0.0.1';
 const port = Number(process.env.MQTT_PORT ?? 1883);
@@ -17,23 +17,23 @@ async function publishEvents() {
     throw new Error('此觀察練習只接受 loopback MQTT_HOST 與有效 MQTT_PORT');
   }
   const fixtures = JSON.parse(await readFile(new URL('../../shared/events.example.json', import.meta.url), 'utf8'));
-  if (!Array.isArray(fixtures) || fixtures.length !== 4 || !fixtures.every(validateSimulatedEvent)) {
-    throw new Error('共用模擬範例不符合目前格式');
+  if (!Array.isArray(fixtures) || fixtures.length === 0 || !fixtures.every(validateSimulatedEvent)) {
+    throw new Error('共用模擬範例不符合目前 v2 格式');
   }
+  validateEventSequence(fixtures);
   const args = process.argv.slice(2);
-  let buttonId = null;
+  let targetZone = null;
   let duplicateDown = false;
   for (let index = 0; index < args.length; index++) {
-    if (args[index] === '--button' && args[index + 1]) buttonId = args[++index];
+    if (args[index] === '--zone' && args[index + 1]) targetZone = args[++index];
     else if (args[index] === '--duplicate-down') duplicateDown = true;
-    else throw new Error('參數：--button led_on|led_off|servo_preset；--duplicate-down');
+    else throw new Error('參數：--zone left|right；--duplicate-down');
   }
-  let point = null;
-  if (buttonId) {
+  if (targetZone) {
     const config = JSON.parse(await readFile(new URL('../../shared/buttons.json', import.meta.url), 'utf8'));
-    const button = config.buttons.find(button => button.id === buttonId);
-    if (!button) throw new Error('找不到指定的共用按鈕');
-    point = { x: (button.x_min + button.x_max) / 2, y: (button.y_min + button.y_max) / 2 };
+    assertButtonsConfig(config);
+    const button = config.buttons.find(entry => entry.zone === targetZone);
+    if (!button) throw new Error('找不到指定的共用 zone（僅支援 left 或 right）');
   }
   const sessionId = randomUUID();
   const address = `mqtt://${host === '::1' ? '[::1]' : host}:${port}`;
@@ -45,11 +45,19 @@ async function publishEvents() {
   console.log(`Broker: ${address}; session=${sessionId}`);
   let sent = 0;
   for (const [index, fixture] of fixtures.entries()) {
-    const event = { ...fixture, ...(point && fixture.event !== 'tracking_lost' ? point : {}),
-      session_id: sessionId, seq: index + 1, timestamp_ms: Date.now() };
+    const zoneOverride = targetZone && (fixture.event === 'touch_down' || fixture.event === 'touch_up')
+      ? { zone: targetZone }
+      : {};
+    const event = {
+      ...fixture,
+      ...zoneOverride,
+      session_id: sessionId,
+      seq: index + 1,
+      timestamp_ms: Date.now(),
+    };
     await client.publishAsync(topic, JSON.stringify(event), { qos: 1, retain: false });
     sent++;
-    console.log(`SENT #${event.seq} ${event.event} source=${event.source}`);
+    console.log(`SENT #${event.seq} ${event.event} zone=${event.zone ?? '-'} press_id=${event.press_id ?? '-'} source=${event.source}`);
     if (duplicateDown && event.event === 'touch_down') {
       await client.publishAsync(topic, JSON.stringify(event), { qos: 1, retain: false });
       sent++;
@@ -57,8 +65,8 @@ async function publishEvents() {
     }
     if (index < fixtures.length - 1) await delay(600);
   }
-  console.log(`SENT: ${sent} simulated events acknowledged by Broker. Check Node-RED Debug for receipt.`);
-  console.log('No device commands or hardware actions. Example distances are simulated.');
+  console.log(`SENT: ${sent} simulated v2 events acknowledged by Broker. Check Node-RED Debug for receipt.`);
+  console.log('No device commands or hardware actions. Example heights are simulated disparity pixels.');
 }
 
 try {

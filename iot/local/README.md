@@ -8,11 +8,11 @@
 - `settings.cjs`：Node-RED 只監聽 `127.0.0.1:1880`；啟動指令將 userDir 指到專案 `data/node-red-local/`。
 - `mqtt-check.mjs`：兩個獨立用戶端，以 QoS 1、retain=false 完成收發。每次使用新的 `ghosttouch/test/<UUID>/ping`，不發布 touch 或 command。
 - `../flows.json`：可匯入的 `mqtt in → json → debug` 觀察流程；只訂閱本機測試 topic，沒有設備輸出。
-- `publish-events.mjs`：讀取共用四筆範例，更新 session、seq、timestamp 後，發送到 `ghosttouch/test/desk-01/touch`；不使用正式設備 touch／command topic。
-- `../mapping.flows.json`／`mapping.mjs`：在觀察流程之外，加入手動開始、固定 session、事件檢查、去重及按鈕映射；只顯示決策，不執行設備。
-- `../device.flows.json`／`command-tracker.mjs`：把映射決策轉成本機模擬 LED 命令，發送到 Broker 並等待對應 `state` 回報，以 `PASS`／`FAIL` 顯示配對或逾時結果。
-- `../dashboard.flows.json`／`dashboard-bridge.mjs`：以 Node-RED 內建 WebSocket（`/ws/magicblank`）雙向橋接本機網頁控制台與模擬 MQTT／LED 執行端，無需額外 npm 套件。
-- `../v1.flows.json`／`v1-session.mjs`／`v1-executor.mjs`／`v1-device.mjs`／`v1-session-check.mjs`：正式 `ghosttouch/v1/<device_id>/*` 三步 Session 握手（`hello → ready(nonce) → ack`）、預設拒絕 `simulated` 閘門、軟體模擬驅動邊界與 7 項自動驗收。
+- `publish-events.mjs`：讀取共用五筆 v2 範例，更新 session、seq、timestamp 後，發送到 `ghosttouch/test/desk-01/touch`；不使用正式設備 touch／command topic。
+- `../mapping.flows.json`／`mapping.mjs`：在觀察流程之外，加入手動開始、固定 session、v2 事件檢查、去重與依 `zone` 的按鈕映射；只顯示決策，不執行設備。
+- `../device.flows.json`／`command-tracker.mjs`：把 `light_toggle` 映射決策轉成本機 d1 模擬 LED 命令，發送到 Broker 並等待對應 `state` 回報，以 `PASS`／`FAIL` 顯示配對或逾時結果。
+- `../dashboard.flows.json`／`dashboard-bridge.mjs`：以 Node-RED 內建 WebSocket（`/ws/magicblank`）雙向橋接本機網頁控制台與模擬 MQTT／LED 執行端（含 `music_control` 長按掃描），無需額外 npm 套件。
+- `../v1.flows.json`／`v1-session.mjs`／`v1-executor.mjs`／`v1-device.mjs`／`v1-light-executor.mjs`／`v1-light-device.mjs`／`v1-session-check.mjs`：正式 `ghosttouch/v1/<device_id>/*` 三步 Session 握手（s1，`schema_version=1`）、v2 觸控事件驗證與雙機路由（`light_toggle` 送 `press_switch` 給 `light-01`，`music_control` 區分短按／長按）、預設拒絕 `simulated` 閘門、軟體模擬驅動邊界與 7 項自動驗收。
 - `package.json`／`package-lock.json`：鎖定 Node-RED 與 MQTT.js 及解析後的依賴；安裝時停用安裝腳本。
 
 Mosquitto 執行檔、Node-RED 私人執行資料與 npm 套件位於 Git 忽略範圍，不能靠 clone 自動取得。
@@ -100,9 +100,9 @@ Simulated transport check only; no touch, command, GPIO or hardware actions.
 npm.cmd --prefix iot/local run publish-events
 ```
 
-終端機會依序列出 `SENT #1 hover`、`SENT #2 touch_down`、`SENT #3 touch_up`、`SENT #4 tracking_lost`。`SENT` 只代表 Broker 已確認收到，必須再看 Node-RED Debug 確認流程收訊。
+終端機會依序列出 5 筆 v2 範例事件（`#1 hover`、`#2 touch_down left`、`#3 touch_up left`、`#4 touch_down right`、`#5 tracking_lost`）。`SENT` 只代表 Broker 已確認收到，必須再看 Node-RED Debug 確認流程收訊。
 
-6. Debug 應出現四筆物件。展開檢查 `source=simulated`、同一個 `session_id`、`seq=1～4`；最後一筆 tracking_lost 的 x／y／distance_mm／confidence 都是 null。範例中的 30／2／20 mm 是模擬資料，不是深度實測或門檻。
+6. Debug 應出現五筆物件。展開檢查 `schema_version=2`、`source=simulated`、同一個 `session_id`、`seq=1～5`、`zone` 與 `press_id`；最後一筆 `tracking_lost` 的 `zone`／`x`／`y`／`height_px`／`confidence` 都是 `null`，`press_id` 為被取消的按壓編號 `2`。範例中的 `height_px` 是模擬視差像素，不是毫米或接觸門檻。
 
 | 節點 | 本次設定 | 學習重點 |
 | --- | --- | --- |
@@ -135,28 +135,29 @@ npm.cmd --prefix iot/local run publish-events
 npm.cmd --prefix iot/local run publish-events
 ```
 
-「按鈕映射（非執行回報）」只應新增一筆：
+「按鈕映射（非執行回報）」只應新增一筆（右鍵 `touch_down` 後接 `tracking_lost` 被取消）：
 
 ```text
-button_id: "led_on"
-action: "led_on"
+zone: "left"
+press_id: 1
+action: "light_toggle"
 source: "simulated"
 executed: false
 ```
 
-四種事件仍可在「接收紀錄／拒絕原因」看到；hover、touch_up、tracking_lost 不產生映射動作。`executed=false` 表示尚未執行設備，並非 LED 亮滅回報。
+各事件仍可在「接收紀錄／拒絕原因」看到；`hover`、`touch_up`（左鍵）與 `tracking_lost` 不產生映射動作。`executed=false` 表示尚未執行設備，並非實體電燈動作回報。
 
 每執行一輪指令前，**都先點一次「開始接收模擬」**，因為發送程式每次產生新的 session，而接收端不會因收到另一個 session 自動切換。
 
-### 依序練習三種情境
+### 依序練習情境
 
 每一列都先點開始、清空 Debug，再執行對應指令：
 
 | 情境 | 根目錄指令 | 預期 |
 | --- | --- | --- |
-| LED 關 | `npm.cmd --prefix iot/local run publish-events -- --button led_off` | 一筆 `action=led_off`，`executed=false` |
-| 重送按下 | `npm.cmd --prefix iot/local run publish-events -- --duplicate-down` | 發送 5 筆，但只有一筆 led_on；診斷顯示「重複或倒序事件」 |
-| 停用 Servo | `npm.cmd --prefix iot/local run publish-events -- --button servo_preset` | 沒有映射動作；診斷顯示「按鈕停用」 |
+| 預設左鍵 (`light_toggle`) | `npm.cmd --prefix iot/local run publish-events` | 一筆 `zone="left"`、`action="light_toggle"`、`executed=false` |
+| 強制全部送右鍵 (`music_control`) | `npm.cmd --prefix iot/local run publish-events -- --zone right` | 第 2～3 筆短按於 `touch_up` 產生 `action="music_play_pause"`；第 4～5 筆因 `tracking_lost` 取消無動作 |
+| 重送按下 | `npm.cmd --prefix iot/local run publish-events -- --duplicate-down` | 重複的 `touch_down` 被拒收，診斷顯示「重複或倒序事件」 |
 
 若未先點開始就重跑，看到「不是目前模擬工作階段」或「請先點開始接收模擬」是本節預期行為。若看到「請先停止並重新啟動專案 Node-RED」，請回到第 2 步；若修改 `shared/buttons.json`，也須重啟以重新讀取。
 
@@ -191,11 +192,12 @@ executed: false
 python tools/check_contract.py
 ```
 
-預期看到兩行：
+預期看到三行：
 
 ```text
-PASS: 4 example events and three button regions
+PASS: 5 v2 example events and two zone buttons
 PASS: 4 device draft cases (examples only; pending team review)
+PASS: 2 session handshake draft cases (examples only; pending team review)
 ```
 
 本步 PASS 只代表觸控與設備草案範例格式一致，不是命令傳輸或設備執行成功。整個 JSON 檔是學習／審查資料，不要把它匯入 Node-RED 或當成 MQTT 命令發布。timestamp=0 和 demo 識別字均為人工範例。
@@ -269,7 +271,7 @@ FAIL: 0/5 completed; 回報逾時：2000 ms 內沒有匹配回報；請確認模
 - 最多快取 256 筆已處理命令，不淘汰；滿時 CACHE_FULL 拒絕新命令。重啟將清空狀態與快取，請配合新的練習 session；不保證跨重啟去重。
 - A 顯示 `CACHED ... LED=true` 時是原命令的歷史回報，當前 LED 不會因此改回開；判讀本節以 B 的五項驗收結果為準。
 
-### 已執行驗證｜2026-12-08
+### 歷史驗證紀錄｜2026-12-08（v1 時期）
 
 - 9 項 `node --test iot/local/mock-device.test.mjs` 通過，包含快取、觸控另建 ID、錯 session、過期、時間容許界線、快取滿、模擬失敗與設定限制。
 - 本機獨立 QA device_id 的 MQTT 驗收，最終版連續兩輪皆 5/5；命令確實經 Broker 到獨立執行端並收到回報。
@@ -315,12 +317,10 @@ STATE: ghosttouch/test/desk-01/state
 
 | 情境 | 操作／根目錄指令 | 預期結果 |
 | --- | --- | --- |
-| 1 LED 開 | `npm.cmd --prefix iot/local run publish-events` | 先出現 `WAIT: 等待模擬 LED 開回報 (...)`，隨即出現 `PASS: 模擬 LED 已開，收到匹配回報 (...)` |
-| 2 LED 關 | `npm.cmd --prefix iot/local run publish-events -- --button led_off` | 先出現 `WAIT: 等待模擬 LED 關回報 (...)`，隨即出現 `PASS: 模擬 LED 已關，收到匹配回報 (...)` |
-| 3 重送按下 | `npm.cmd --prefix iot/local run publish-events -- --duplicate-down` | 只出現**一次** `WAIT` 與**一次** `PASS`（模擬 LED 已開）；第二筆重複 `touch_down` 在映射端即拒收 |
-| 4 停用 Servo | `npm.cmd --prefix iot/local run publish-events -- --button servo_preset` | 不送出命令，沒有 `WAIT`／`PASS`／`FAIL`；「驗證、去重與按鈕映射」節點狀態顯示「按鈕停用」 |
-| 5 執行端停止（逾時） | 先在模擬執行端按 `Ctrl+C`，點開始後再跑 `publish-events` | 出現 `WAIT` 後約 2 秒出現 `FAIL: 回報逾時，設備狀態未知 (...)` |
-| 6 固定 session 拒收（選做） | 改用不帶參數的 `mock-device`，點開始後跑 `publish-events` | 出現 `FAIL: 模擬執行端拒絕：SESSION_NOT_READY` |
+| 1 第一次按左鍵 (`light_toggle`) | `npm.cmd --prefix iot/local run publish-events` | 先出現 `WAIT: 等待模擬 LED 開回報 (...)`，隨即出現 `PASS: 模擬 LED 已開，收到匹配回報 (...)` |
+| 2 重送按下 | `npm.cmd --prefix iot/local run publish-events -- --duplicate-down` | 只出現**一次** `WAIT` 與**一次** `PASS`；第二筆重複 `touch_down` 在映射端即拒收 |
+| 3 執行端停止（逾時） | 先在模擬執行端按 `Ctrl+C`，點開始後再跑 `publish-events` | 出現 `WAIT` 後約 2 秒出現 `FAIL: 回報逾時，設備狀態未知 (...)` |
+| 4 固定 session 拒收（選做） | 改用不帶參數的 `mock-device`，點開始後跑 `publish-events` | 出現 `FAIL: 模擬執行端拒絕：SESSION_NOT_READY` |
 
 若想觀察每筆 `hover`／`touch_up`／`tracking_lost` 或拒收原因，可暫時點開 `詳細接收紀錄（預設關閉）` 節點右側的啟用開關。
 
@@ -331,7 +331,7 @@ STATE: ghosttouch/test/desk-01/state
 - `--follow-simulated-sessions` 僅用於本機 loopback 串接展示：可接住下一個合法的新模擬 session，切換後會把舊 session 列入已退役集合，不允許切回重播，但這**不是正式 session 握手或跨機安全機制**。
 - **尚未接入網頁控制台、真實相機、GPIO 或實體設備；未做硬體實測。**
 
-### 已執行驗證｜2026-12-08
+### 歷史驗證紀錄｜2026-12-08（v1 時期）
 
 - 單元測試：`node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs` 共 28 項通過（包含 `command-tracker.test.mjs` 5 項與 `mock-device.test.mjs` 11 項）。
 - 隔離端到端聯調：在獨立 loopback 埠（Broker `127.0.0.1:1885`、Node-RED `127.0.0.1:1882`）載入 `iot/device.flows.json` 副本，自動執行 7 項聯調驗證全數通過：
@@ -364,7 +364,7 @@ npm.cmd --prefix iot/local run mock-device -- --follow-simulated-sessions
 python -m http.server 8000 --bind 127.0.0.1
 ```
 
-6. 在網頁點「連接本機 Node-RED」，即可依 [控制台說明](../../dashboard/README.md) 驗證滑鼠按下 LED 開／關、停用 Servo、播放共用範例、外部 `publish-events` 即時同步，以及停掉執行端後的 2 秒逾時判定。
+6. 在網頁點「連接本機 Node-RED」，即可依 [控制台說明](../../dashboard/README.md) 驗證左鍵模擬切換、右鍵短按與 3 秒長按、白名單功能切換、播放共用範例、外部 `publish-events` 即時同步，以及停掉執行端後的 2 秒逾時判定。
 
 ### 限制與已執行驗證｜2026-12-08
 
@@ -381,16 +381,16 @@ python -m http.server 8000 --bind 127.0.0.1
 
 1. 先從 <http://127.0.0.1:1880/> Export 備份現有流程到 `data/`。
 2. **重啟 Node-RED**（`Ctrl+C` 後重新執行 `npm.cmd --prefix iot/local run node-red`），讓新版 `settings.cjs` 載入 `v1-session.mjs`。Broker 保持開啟。
-3. 重整 <http://127.0.0.1:1880/>，按 `Ctrl+I` 匯入 `iot/v1.flows.json` 到「新流程」，出現 **「B｜正式 v1 Session 握手與映射」** 後按 Deploy，確認 4 個 `mqtt in` 節點顯示綠色 `connected`。此分頁訂閱 `ghosttouch/v1/desk-01/*`，不會干擾先前的 `ghosttouch/test/desk-01/*` 練習分頁。
-4. 在新終端機啟動 v1 執行端（預設 `allowSimulated=false`、`driver=simulation`）：
+3. 重整 <http://127.0.0.1:1880/>，按 `Ctrl+I` 匯入 `iot/v1.flows.json` 到「新流程」，出現 **「B｜正式 v1 Session 握手與雙機路由」** 後按 Deploy，確認 5 個 `mqtt in` 節點顯示綠色 `connected`。此分頁訂閱 `ghosttouch/v1/desk-01/*` 與 `ghosttouch/v1/light-01/state`，不會干擾先前的 `ghosttouch/test/desk-01/*` 練習分頁。
+4. 在新終端機啟動 `light-01` 模擬執行端（預設 `allowSimulated=false`、`driver=simulation`）：
 
 ```powershell
-npm.cmd --prefix iot/local run v1-device
+npm.cmd --prefix iot/local run v1-light-device
 ```
 
-看到 `READY: v1 LED executor; driver=simulation; allowSimulated=false` 即完成待命。
+看到 `READY: v1 light-01 Servo executor (light-01); driver=simulation; allowSimulated=false` 即完成待命。
 
-5. 在另一個終端機執行 7 項自動驗收：
+5. 在另一個終端機執行 7 項自動驗收（s1 三步握手 + 拒收 v1 觸控 + v2 `light_toggle` 送 `press_switch` 給 `light-01`）：
 
 ```powershell
 npm.cmd --prefix iot/local run v1-session-check
@@ -399,7 +399,7 @@ npm.cmd --prefix iot/local run v1-session-check
 預期最後一行顯示：
 
 ```text
-PASS: 7/7 v1 session handshake checks. 軟體模擬驗證通過，未做硬體實測。
+PASS: 7/7 s1 handshake + v2 touch checks. 軟體模擬驗證通過，未做硬體實測。
 ```
 
 ### 取得硬體後再補齊的項目（不預猜規格）
@@ -408,7 +408,12 @@ PASS: 7/7 v1 session handshake checks. 軟體模擬驗證通過，未做硬體�
 - **LED 實體接線**：使用的 GPIO 腳位編號（BCM 編號）、限流電阻規格、高／低電位有效，以及實測驗證過的 Pi GPIO 套件；確認後再以 `GHOSTTOUCH_LED_DRIVER=gpio` 實作硬體驅動並回報實測狀態。
 - **Servo（若後續啟用）**：型號、供電電壓／電流（外部獨立供電並共地，不由 GPIO 供電）、位置型或連續旋轉型與安全角度範圍。
 
-### 已執行驗證｜2026-12-08
+### 已執行驗證｜2026-12-10（觸控事件 v2 同步）
+
+- 契約與 Python 測試：`python tools/check_contract.py`、`python tools/simulate_touch.py`、`python -m unittest discover -s tools -p 'test_*.py' -v` 共 16 項通過。
+- JS 單元測試：`node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/mock-device.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs` 共 46 項通過（涵蓋 `settings.cjs` 載入 v2 `buttons.json`、與 `tools/test_contract.py` 一致的全部事件／序列／按鈕拒收案例、`light_toggle` 每次送 `press_switch` 給 `light-01`，以及 `music_control` 短按／長按／`tracking_lost` 取消計時）。未做實機與硬體實測。
+
+### 歷史驗證紀錄｜2026-12-08（v1 時期）
 
 - 契約與 Python 測試：`python tools/check_contract.py` 通過（含 2 組 s1 握手草案範例）；`test_device_draft.py` 與 `test_session_draft.py` 共 10 項通過。
 - JS 單元測試：`v1-session.test.mjs` 3 項通過（全部 IoT／控制台測試共 39 項通過）。

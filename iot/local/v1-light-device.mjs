@@ -59,7 +59,7 @@ try {
     client.publish(stateTopic, JSON.stringify(received.state), { qos: 1, retain: false }, err => {
       if (err) { void shutdown(err); return; }
       const s = received.state;
-      console.log(`${received.duplicate ? 'CACHED' : s.result.toUpperCase()}: ${s.command_id} source=${s.source} preset=${s.reported_state.preset}${s.error ? ` error=${s.error}` : ''} (${s.observation})`);
+      console.log(`${received.duplicate ? 'CACHED' : s.result.toUpperCase()}: ${s.command_id} source=${s.source} action=${s.reported_state.action}${s.error ? ` error=${s.error}` : ''} (${s.observation})`);
     });
   });
 

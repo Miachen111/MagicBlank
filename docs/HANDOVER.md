@@ -11,22 +11,23 @@
 
 | 模組／階段 | 狀態 | 關鍵檔案 |
 | --- | --- | --- |
-| 離線三區網頁控制台 | 已完成（可離線操作） | [dashboard/README.md](../dashboard/README.md) |
-| 本機 MQTT／Node-RED 觀察與按鈕映射 | 已完成（本機模擬驗證） | [iot/flows.json](../iot/flows.json)、[iot/mapping.flows.json](../iot/mapping.flows.json) |
-| 設備命令／回報介面（D006）與模擬 LED | B 已採用，待 A 確認對齊 | [shared/PROTOCOL.md](../shared/PROTOCOL.md)、[iot/device.flows.json](../iot/device.flows.json) |
+| 離線雙鍵網頁控制台（觸控 v2） | 已完成（可離線操作） | [dashboard/README.md](../dashboard/README.md) |
+| 本機 MQTT／Node-RED 觀察與按鈕映射（v2） | 已完成（本機模擬驗證） | [iot/flows.json](../iot/flows.json)、[iot/mapping.flows.json](../iot/mapping.flows.json) |
+| 設備命令／回報介面（d1）與模擬 LED | 草案維持 v1 格式，待 A／B 審查 | [shared/PROTOCOL.md](../shared/PROTOCOL.md)、[iot/device.flows.json](../iot/device.flows.json) |
 | 網頁控制台 ↔ Node-RED WebSocket 雙向橋接 | 已完成（本機模擬驗證） | [iot/dashboard.flows.json](../iot/dashboard.flows.json)、[dashboard/bridge-state.mjs](../dashboard/bridge-state.mjs) |
-| 正式 v1 三步 Session 握手（D007）與雙機路由 | B 已採用並完成骨架，待 A 對接與實機驗證 | [iot/v1.flows.json](../iot/v1.flows.json)、[iot/local/v1-session.mjs](../iot/local/v1-session.mjs) |
-| Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 範本已完成，待上 Pi 套用 | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
+| 正式 s1 三步握手 + v2 觸控接收與雙機路由 | 已同步為觸控 v2，待與視覺端實機對接 | [iot/v1.flows.json](../iot/v1.flows.json)、[iot/local/v1-session.mjs](../iot/local/v1-session.mjs) |
+| Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 範本已完成（A 已於 Pi 5 套用驗證） | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
 | Pi 5（`desk-01`）LED `gpiod` 轉接層 | 轉接程式已完成，待實機確認 chip／OS 後啟用 | [iot/local/v1-executor.mjs](../iot/local/v1-executor.mjs)、[iot/local/v1-device.mjs](../iot/local/v1-device.mjs) |
-| Pi 4（`light-01`）MG996R 執行端骨架 | 骨架與安全閘門已完成，待實測角度與供電 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
+| Pi 4（`light-01`）MG996R 執行端骨架（`press_switch`） | 骨架與安全閘門已完成，待實測角度與供電 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
 
 ---
 
-## 二、給隊友 A（Vision）的 v1 對接指南
+## 二、給隊友 A（Vision）的 s1 握手＋觸控 v2 對接指南
 
 ### 1. 必守原則
 - **所有發布訊息一律使用 QoS 1、`retain=false`**。
-- **視覺端只輸出位置與觸控狀態**（`hover / touch_down / touch_up / tracking_lost`），不寫按鈕映射或設備控制。
+- **視覺端只輸出 `zone`（`left`/`right`/`null`）、`press_id`、左眼游標座標與觸控狀態**（`hover / touch_down / touch_up / tracking_lost`），不寫設備動作映射。
+- **版本區隔**：s1 握手（`hello / ready / ack`）與 d1 設備命令／回報維持 `schema_version=1`；觸控事件必須為 **`schema_version=2`**（收到 v1 一律拒收）；MQTT topic 路徑沿用 `ghosttouch/v1/<device_id>/*`。
 - **跨機時鐘不需同步**：三步握手的新鮮度由 IoT 接收端單調時鐘（5000 ms）自行計時，不依賴筆電與 Pi 時鐘一致。
 - **硬體端預設拒絕 `source="simulated"`**：真實視覺程式請送 `source="vision"`。
 
@@ -54,11 +55,8 @@
      "timestamp_ms": 1730000000050
    }
    ```
-4. 握手完成後，送出 `ghosttouch/v1/desk-01/touch`（`seq` 從 `1` 嚴格遞增）。**第一筆請先送 `hover` 建立追蹤，再送 `touch_down`**；`surface_touch` 的 `touch_down` 必須帶有效數值 `distance_mm`，`tracking_lost` 時 `x / y / distance_mm / confidence` 皆須為 `null`。
-5. 可直接參考與離線自測 Python 範例：[vision/mqtt_handshake_example.py](../vision/mqtt_handshake_example.py)：
-   ```powershell
-   python vision/mqtt_handshake_example.py --self-test
-   ```
+4. 握手完成後，送出 `ghosttouch/v1/desk-01/touch`（**`schema_version=2`**，`seq` 從 `1` 嚴格遞增）。**第一筆請先送 `hover`（`zone=null, press_id=null`）建立追蹤，再送 `touch_down`**；`touch_down`/`touch_up` 須帶 `zone`（`left`/`right`）與配對遞增的 `press_id`；`height_px` 為視差像素（可為小負值或 `null`，已刪除 `distance_mm`）；`tracking_lost` 時 `zone / x / y / height_px / confidence` 皆須為 `null`，`press_id` 帶被取消的按壓編號或 `null`。詳細欄位見 [shared/PROTOCOL.md](../shared/PROTOCOL.md)。
+5. 離線協定與拒收案例驗收請執行 `python tools/check_contract.py` 與 `python -m unittest discover -s tools -p 'test_*.py' -v`（既有 `vision/mqtt_handshake_example.py` 仍為舊版 v1 參考範例，正式送出以觸控 v2 規格為準）。
 
 ---
 
@@ -116,10 +114,10 @@
    node iot/local/v1-light-device.mjs
    ```
 2. 實機量測並與組員確認以下 4 項實測資訊（含先前用組員電腦測試教室電燈開關的紀錄）：
-   - 開關動作屬於單鍵按壓復位，或分「開燈／關燈」雙向角度；
+   - 確認教室電燈開關為單鍵按壓復位（目前 `light_toggle` 每次 `touch_down` 送一次 `action="press_switch"` 給 `light-01`，IoT 不保存燈的狀態）；若改接雙向位置開關再另行調整命令格式；
    - 使用的 PWM 套件／程式、中立角度、按壓角度與停駐時間（ms）；
    - Pi 4 實際供電方式（獨立電源或 5V Pin 2）與連續按壓時是否出現欠壓（`vcgencmd get_throttled`）或重啟；
-   - 確認安全後將實測數值記入 [docs/HARDWARE.md](HARDWARE.md) 與 [docs/TESTING.md](TESTING.md)，在 `v1-light-executor.mjs` 的 `createHardwareServoDriver` 綁定已驗證過的 PWM 驅動，最後才將 [shared/buttons.json](../shared/buttons.json) 的 `servo_preset.enabled` 改為 `true`。
+   - 確認安全後將實測數值記入 [docs/HARDWARE.md](HARDWARE.md) 與 [docs/TESTING.md](TESTING.md)，並在 `v1-light-executor.mjs` 的 `createHardwareServoDriver` 綁定已驗證過的 PWM 驅動後才將 `GHOSTTOUCH_SERVO_DRIVER` 改為 `hardware`。
 
 ---
 
@@ -129,20 +127,19 @@
 ```powershell
 python tools/check_contract.py
 python tools/simulate_touch.py
-python vision/mqtt_handshake_example.py --self-test
-python -m unittest discover -s tools -p 'test_*_draft.py' -v
+python -m unittest discover -s tools -p 'test_*.py' -v
 node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/mock-device.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs
 ```
 
-### Windows 本機 v1 端到端自動驗收（需先啟動 Broker 與已匯入 `iot/v1.flows.json` 的 Node-RED）
+### Windows 本機 s1 握手＋v2 觸控端到端自動驗收（需先啟動 Broker 與已匯入 `iot/v1.flows.json` 的 Node-RED）
 ```powershell
-# 終端機 A：Pi 5 desk-01 LED 模擬執行端
-npm.cmd --prefix iot/local run v1-device
-
-# 終端機 B（選用）：Pi 4 light-01 Servo 模擬執行端
+# 終端機 A：Pi 4 light-01 Servo 模擬執行端（驗收 light_toggle 按壓開關命令）
 npm.cmd --prefix iot/local run v1-light-device
 
-# 終端機 C：執行 7 項 v1 握手與防重播自動驗收
+# 終端機 B（選用）：Pi 5 desk-01 LED 模擬執行端
+npm.cmd --prefix iot/local run v1-device
+
+# 終端機 C：執行 7 項 s1 握手與 v2 觸控自動驗收
 npm.cmd --prefix iot/local run v1-session-check
 ```
 
@@ -152,7 +149,8 @@ npm.cmd --prefix iot/local run v1-session-check
 ---
 
 ## 五、交接待辦清單
-- [ ] 請隊友 A 核對 D006／D007 並以 [vision/mqtt_handshake_example.py](../vision/mqtt_handshake_example.py) 對接 `ghosttouch/v1/desk-01/*`。
+- [ ] 請隊友 A／B 共同審查觸控協定 v2 與 B 端對接實作，並於 Pi 5 實測視覺端（`feature/vision-mqtt`）s1 握手＋v2 觸控端到端串接。
+- [ ] 決定本地 mp3 播放器所在機器與喇叭接法，並將 `music_control` 輸出掛接至實際播放指令。
 - [ ] 補填兩台 Pi 的 OS／RAM／實際主板電源與相機型號至 [docs/HARDWARE.md](HARDWARE.md)。
 - [ ] 於 Pi 5 完成 `GPIO17` 實體 LED 實測並填入 [docs/TESTING.md](TESTING.md)。
 - [ ] 確認 Pi 5 雲台 Pin 14 共地與 Pi 4 獨立馬達供電方案後，再進行 MG996R 實測與開關按壓驗證。

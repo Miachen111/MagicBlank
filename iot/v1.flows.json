@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "B｜正式 v1 Session 握手與雙機路由",
     "disabled": false,
-    "info": "正式 v1 路徑（ghosttouch/v1/desk-01/* 與 ghosttouch/v1/light-01/*）。採三步握手（hello → ready(nonce) → ack），預設拒絕 source=simulated（需顯式設定 GHOSTTOUCH_ALLOW_SIMULATED=true 才開放測試模式）。LED 命令送至 desk-01，Servo 預設按鈕（啟用後）路由至 light-01。移至 Pi 部署時請於 Broker 節點設定帳密。"
+    "info": "正式 v1 路徑（ghosttouch/v1/desk-01/* 與 ghosttouch/v1/light-01/*）。採 s1 三步握手（hello → ready(nonce) → ack，schema_version=1）並接收觸控事件 v2（schema_version=2，依 zone 判斷按鈕），預設拒絕 source=simulated（需顯式設定 GHOSTTOUCH_ALLOW_SIMULATED=true 才開放測試模式）。light_toggle 每次 touch_down 送按壓開關命令給 light-01；music_control 依 long_press_ms 區分短按播／暫停與長按切下一首。移至 Pi 部署時請於 Broker 節點設定帳密。"
   },
   {
     "id": "mb-v1-hello-in",

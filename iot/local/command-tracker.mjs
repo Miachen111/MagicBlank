@@ -17,6 +17,17 @@ export function createCommandTracker({ monotonicNow = () => performance.now(), t
     }
     return null;
   }
+  function isValidMapped(mapped) {
+    if (!mapped || mapped.source !== 'simulated' || mapped.device_id !== 'desk-01'
+        || typeof mapped.session_id !== 'string' || !mapped.session_id.trim()
+        || !Number.isSafeInteger(mapped.seq) || mapped.seq < 1 || mapped.executed !== false) {
+      return false;
+    }
+    if (mapped.action === 'light_toggle') {
+      return mapped.zone === 'left' || mapped.zone === 'right';
+    }
+    return ['led_on', 'led_off'].includes(mapped.action) && mapped.button_id === mapped.action;
+  }
   return {
     snapshot: () => ({ online, led, pendingId: pending?.command.command_id ?? null }),
     reset() {
@@ -31,10 +42,7 @@ export function createCommandTracker({ monotonicNow = () => performance.now(), t
     },
     submit(mapped) {
       if (!online) return outcome('FAIL', 'MQTT 尚未連線，沒有發送命令');
-      if (!mapped || mapped.source !== 'simulated' || mapped.device_id !== 'desk-01'
-          || typeof mapped.session_id !== 'string' || !mapped.session_id.trim()
-          || !Number.isSafeInteger(mapped.seq) || mapped.seq < 1 || mapped.executed !== false
-          || !['led_on', 'led_off'].includes(mapped.action) || mapped.button_id !== mapped.action) {
+      if (!isValidMapped(mapped)) {
         return outcome('FAIL', '映射資料無效，沒有發送命令');
       }
       const key = triggerOf(mapped);
@@ -43,9 +51,12 @@ export function createCommandTracker({ monotonicNow = () => performance.now(), t
       if (expired) return expired; // A new action is not silently combined with an earlier timeout.
       if (pending) return outcome('FAIL', '上一筆命令尚未回報，這次未發送');
       if (knownTriggers.size >= maxCommands) return outcome('FAIL', '命令紀錄已滿，請重新啟動本機練習');
-      const command = { schema_version: 1, command_id: `cmd-${newId()}`, device_id: mapped.device_id,
+      const nextValue = mapped.action === 'light_toggle' ? !(led === true) : mapped.action === 'led_on';
+      const command = {
+        schema_version: 1, command_id: `cmd-${newId()}`, device_id: mapped.device_id,
         session_id: mapped.session_id, trigger_seq: mapped.seq, source: 'simulated',
-        device: 'led', action: 'set', value: mapped.action === 'led_on', timestamp_ms: timestampNow() };
+        device: 'led', action: 'set', value: nextValue, timestamp_ms: timestampNow(),
+      };
       knownTriggers.set(key, command.command_id);
       pending = { command, deadline: monotonicNow() + timeoutMs };
       return outcome('WAIT', `等待模擬 LED ${command.value ? '開' : '關'}回報 (${command.command_id})`, command);

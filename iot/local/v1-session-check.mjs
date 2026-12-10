@@ -1,4 +1,4 @@
-// Automated 7-check verifier for v1 3-step session handshake + Node-RED v1 flow + v1-device.
+// Automated 7-check verifier for s1 3-step session handshake + v2 touch events + Node-RED v1 flow + light-01 executor.
 import mqtt from 'mqtt';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 const host = process.env.MQTT_HOST ?? '127.0.0.1';
 const port = Number(process.env.MQTT_PORT ?? 1883);
 const deviceId = process.env.GHOSTTOUCH_DEVICE_ID ?? 'desk-01';
+const lightDeviceId = process.env.GHOSTTOUCH_LIGHT_DEVICE_ID ?? 'light-01';
 const prefix = `ghosttouch/v1/${deviceId}`;
+const lightPrefix = `ghosttouch/v1/${lightDeviceId}`;
 
 let client;
 let passed = 0;
@@ -27,7 +29,11 @@ async function run() {
     catch { /* ignore malformed */ }
   });
 
-  await client.subscribeAsync([`${prefix}/session/ready`, `${prefix}/command`, `${prefix}/state`], { qos: 1 });
+  await client.subscribeAsync([
+    `${prefix}/session/ready`,
+    `${lightPrefix}/command`,
+    `${lightPrefix}/state`,
+  ], { qos: 1 });
   const pub = (subtopic, obj) => client.publishAsync(`${prefix}/${subtopic}`, JSON.stringify(obj), { qos: 1, retain: false });
 
   async function waitMsg(mark, predicate, timeoutMs = 2000) {
@@ -42,15 +48,15 @@ async function run() {
 
   const pass = text => { passed++; console.log(`PASS ${passed}/7: ${text}`); };
 
-  // 1. Un-handshaked touch_down must not produce command
+  // 1. Un-handshaked v2 touch_down must not produce command
   let mark = inbox.length;
   await pub('touch', {
-    schema_version: 1, device_id: deviceId, session_id: `unhandshaked-${randomUUID()}`,
+    schema_version: 2, device_id: deviceId, session_id: `unhandshaked-${randomUUID()}`,
     seq: 1, timestamp_ms: 0, source: 'vision', mode: 'surface_touch', event: 'touch_down',
-    x: 0.2, y: 0.5, distance_mm: 2.0, confidence: 0.9,
+    zone: 'left', press_id: 1, x: 0.46, y: 0.20, height_px: 1.5, confidence: null,
   });
-  assert.equal(await waitMsg(mark, m => m.topic === `${prefix}/command`, 400), null, '未握手觸控不應產生命令');
-  pass('未握手觸控被拒收，沒有產生設備命令');
+  assert.equal(await waitMsg(mark, m => m.topic === `${lightPrefix}/command`, 400), null, '未握手觸控不應產生命令');
+  pass('未握手 v2 觸控被拒收，沒有產生設備命令');
 
   // 2. Simulated hello must be rejected in default hardware-safe mode (no ready reply)
   mark = inbox.length;
@@ -63,7 +69,7 @@ async function run() {
     '預設模式應拒絕 source=simulated 握手');
   pass('預設硬體安全模式拒絕 source=simulated 握手');
 
-  // 3. Valid 3-step vision handshake (using timestamp_ms=0 to prove zero cross-machine clock assumption)
+  // 3. Valid 3-step vision handshake (s1, schema_version=1, timestamp_ms=0 proves no clock sync assumption)
   const s1 = `vision-s1-${randomUUID()}`;
   mark = inbox.length;
   await pub('session/hello', {
@@ -71,13 +77,13 @@ async function run() {
     source: 'vision', mode: 'surface_touch', timestamp_ms: 0,
   });
   const ready1 = await waitMsg(mark, m => m.topic === `${prefix}/session/ready` && m.data.session_id === s1, 2000);
-  assert.ok(ready1, '未收到 session/ready；請確認 Node-RED 已部署「B｜正式 v1 Session 握手與映射」');
+  assert.ok(ready1, '未收到 session/ready；請確認 Node-RED 已部署「B｜正式 v1 Session 握手與雙機路由」');
   await pub('session/ack', {
     schema_version: 1, device_id: deviceId, session_id: s1,
     source: 'vision', handshake_nonce: ready1.data.handshake_nonce, timestamp_ms: 0,
   });
   await delay(150);
-  pass('完成三步握手 hello → ready(nonce) → ack（不依賴跨機時鐘同步）');
+  pass('完成 s1 三步握手 hello → ready(nonce) → ack（不依賴跨機時鐘同步）');
 
   // 4. Wrong nonce ack for a stray hello must not break active s1
   const stray = `vision-stray-${randomUUID()}`;
@@ -94,39 +100,32 @@ async function run() {
   await delay(150);
   pass('錯誤 nonce 的 ack 不會中斷現行有效 session');
 
-  // 5. LED ON via hover + touch_down on s1
+  // 5. v1 touch event must be rejected even after valid handshake
   mark = inbox.length;
   await pub('touch', {
     schema_version: 1, device_id: deviceId, session_id: s1, seq: 1, timestamp_ms: 0,
-    source: 'vision', mode: 'surface_touch', event: 'hover', x: 0.2, y: 0.5, distance_mm: 25.0, confidence: 0.9,
-  });
-  await pub('touch', {
-    schema_version: 1, device_id: deviceId, session_id: s1, seq: 2, timestamp_ms: 0,
     source: 'vision', mode: 'surface_touch', event: 'touch_down', x: 0.2, y: 0.5, distance_mm: 2.0, confidence: 0.9,
   });
-  const onState = await waitMsg(mark, m => m.topic === `${prefix}/state` && m.data.session_id === s1 && m.data.result === 'applied', 2500);
-  assert.ok(onState, '未收到 LED 開 applied 回報；請確認 v1-device 已啟動');
-  assert.equal(onState.data.reported_state.led, true);
-  assert.equal(onState.data.source, 'vision');
-  pass('LED 開：收到 v1 applied / led=true / source=vision（軟體模擬驅動）');
+  assert.equal(await waitMsg(mark, m => m.topic === `${lightPrefix}/command`, 400), null, 'v1 觸控事件應被拒收');
+  pass('已握手 session 仍拒收 v1 觸控事件');
 
-  // 6. LED OFF via touch_up + hover + touch_down on s1
+  // 6. v2 hover + left touch_down -> light-01 press_switch applied
   mark = inbox.length;
   await pub('touch', {
-    schema_version: 1, device_id: deviceId, session_id: s1, seq: 3, timestamp_ms: 0,
-    source: 'vision', mode: 'surface_touch', event: 'touch_up', x: 0.2, y: 0.5, distance_mm: 20.0, confidence: 0.9,
+    schema_version: 2, device_id: deviceId, session_id: s1, seq: 1, timestamp_ms: 0,
+    source: 'vision', mode: 'surface_touch', event: 'hover',
+    zone: null, press_id: null, x: 0.46, y: 0.20, height_px: 72.0, confidence: null,
   });
   await pub('touch', {
-    schema_version: 1, device_id: deviceId, session_id: s1, seq: 4, timestamp_ms: 0,
-    source: 'vision', mode: 'surface_touch', event: 'hover', x: 0.5, y: 0.5, distance_mm: 20.0, confidence: 0.9,
+    schema_version: 2, device_id: deviceId, session_id: s1, seq: 2, timestamp_ms: 0,
+    source: 'vision', mode: 'surface_touch', event: 'touch_down',
+    zone: 'left', press_id: 1, x: 0.46, y: 0.20, height_px: 1.5, confidence: null,
   });
-  await pub('touch', {
-    schema_version: 1, device_id: deviceId, session_id: s1, seq: 5, timestamp_ms: 0,
-    source: 'vision', mode: 'surface_touch', event: 'touch_down', x: 0.5, y: 0.5, distance_mm: 2.0, confidence: 0.9,
-  });
-  const offState = await waitMsg(mark, m => m.topic === `${prefix}/state` && m.data.session_id === s1 && m.data.result === 'applied' && m.data.reported_state.led === false, 2500);
-  assert.ok(offState, '未收到 LED 關 applied 回報');
-  pass('LED 關：收到 v1 applied / led=false / source=vision');
+  const lightState = await waitMsg(mark, m => m.topic === `${lightPrefix}/state` && m.data.session_id === s1 && m.data.result === 'applied', 2500);
+  assert.ok(lightState, '未收到 light-01 press_switch applied 回報；請確認 v1-light-device 已啟動');
+  assert.equal(lightState.data.reported_state.action, 'press_switch');
+  assert.equal(lightState.data.source, 'vision');
+  pass('light_toggle（zone=left）：收到 light-01 applied / action=press_switch / source=vision（軟體模擬驅動）');
 
   // 7. New session handshake retires s1 -> replaying s1 touch_down produces NO command
   const s2 = `vision-s2-${randomUUID()}`;
@@ -144,13 +143,14 @@ async function run() {
   await delay(150);
   mark = inbox.length;
   await pub('touch', {
-    schema_version: 1, device_id: deviceId, session_id: s1, seq: 6, timestamp_ms: 0,
-    source: 'vision', mode: 'surface_touch', event: 'touch_down', x: 0.2, y: 0.5, distance_mm: 2.0, confidence: 0.9,
+    schema_version: 2, device_id: deviceId, session_id: s1, seq: 3, timestamp_ms: 0,
+    source: 'vision', mode: 'surface_touch', event: 'touch_down',
+    zone: 'left', press_id: 2, x: 0.46, y: 0.20, height_px: 1.0, confidence: null,
   });
-  assert.equal(await waitMsg(mark, m => m.topic === `${prefix}/command`, 400), null, '已退役舊 session 不應產生新命令');
+  assert.equal(await waitMsg(mark, m => m.topic === `${lightPrefix}/command`, 400), null, '已退役舊 session 不應產生新命令');
   pass('新 session 啟用後退役舊 session，重播舊 session 觸控被拒收');
 
-  console.log('PASS: 7/7 v1 session handshake checks. 軟體模擬驗證通過，未做硬體實測。');
+  console.log('PASS: 7/7 s1 handshake + v2 touch checks. 軟體模擬驗證通過，未做硬體實測。');
 }
 
 try {

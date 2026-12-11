@@ -4,7 +4,7 @@ Touch the Invisible.
 
 MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，將桌面上的固定區域作為虛擬按鈕，再由 IoT 層映射為設備操作。專案內的 GhostTouch 名稱用於既有協定與 MQTT topic。
 
-> **目前狀態**：Pi 5 已完成雙目擷取、單眼捏合與雙目視差左右鍵碰桌實測（詳見 [測試與量測紀錄](docs/TESTING.md)）；跨模組介面已升級至 [觸控事件協定 v2](shared/PROTOCOL.md)，並備妥離線協定檢查與模擬工具、[雙鍵網頁控制台](dashboard/README.md)、[本機 MQTT／Node-RED 練習環境](iot/local/README.md) 與雙 Pi 部署骨架。公制校正、跨機實機對接與實體設備整合（MG996R、實體 LED、mp3 播放）仍待實測，**尚不是可直接部署的完整系統**。
+> **目前狀態**：已完成 Pi 5 ↔ Pi 4 全流程實機整合與錄影實測（相機雙目視差左右鍵碰桌 → MQTT s1 握手＋觸控 v2 → Node-RED → Pi 5 GPIO17 按下指示燈、Pi 4 MG996R 電燈開關與 Pi 4 `mpv` 音響播音樂；詳見 [測試與量測紀錄](docs/TESTING.md) 與 [設計決定紀錄](docs/DECISIONS.md)）。亦備妥離線協定檢查與模擬工具、[雙鍵網頁控制台](dashboard/README.md)、[本機 MQTT／Node-RED 練習環境](iot/local/README.md) 與 [上台前檢查清單](docs/DEMO_CHECKLIST.md)。公制深度校正、擺臂固定機構與共用網路強密碼不在本次原型範圍內。
 
 ---
 
@@ -18,6 +18,8 @@ MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，
 | [shared/PROTOCOL.md](shared/PROTOCOL.md) | 跨模組介面依據：觸控事件 v2、按鈕白名單，以及 s1 握手／d1 設備草案 |
 | `tools/` | 離線協定檢查（`check_contract.py`）、事件模擬（`simulate_touch.py`）與相機／校正輔助程式 |
 | `test_webcam.py`、`test_pinch.py` | Windows 單相機食指與捏合測試入口 |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 已定案設計決定（D1–D13）、依據與限制 |
+| [docs/DEMO_CHECKLIST.md](docs/DEMO_CHECKLIST.md) | 展示前一天檢查、現場 15 分鐘布置與故障排除清單 |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | A／B 對接、雙 Pi 部署與實機上線交接手冊 |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | 雙 Pi 硬體分工、MG996R 規格與腳位確認表 |
 | [docs/TERMINAL_CHEATSHEET.md](docs/TERMINAL_CHEATSHEET.md) | Windows 本機終端機用途、重啟 Node-RED 與常用指令速查表 |

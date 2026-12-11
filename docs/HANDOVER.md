@@ -3,7 +3,7 @@
 本文件整理目前 B（IoT／Node-RED／控制台）已完成的程式、Node-RED 流程與協定決策，供 **隊友 A（Vision）串接** 與 **拿到 Raspberry Pi 5／Pi 4 實機後接線部署** 直接使用。
 
 > [!IMPORTANT]
-> **實測狀態聲明**：目前所有自動化測試與端到端聯調皆為 **Windows 本機軟體模擬驗證，尚未做硬體實測**。實機通電與實體控制結果請依 [TESTING.md](TESTING.md) 逐項記錄。
+> **實測狀態聲明**：Windows 本機練習與自動驗收為軟體模擬；Pi 5 ↔ Pi 4 跨機整合（視覺 s1 握手＋v2 觸控、Pi 5 GPIO17 LED、Pi 4 MG996R 與 Pi 4 `mpv` 音響）已於 2026-12-10～12-11 完成實機驗證，數據與限制見 [TESTING.md](TESTING.md)。
 
 ---
 
@@ -15,11 +15,11 @@
 | 本機 MQTT／Node-RED 觀察與按鈕映射（v2） | 已完成（本機模擬驗證） | [iot/flows.json](../iot/flows.json)、[iot/mapping.flows.json](../iot/mapping.flows.json) |
 | 設備命令／回報介面（d1）與模擬 LED | 草案維持 v1 格式，待 A／B 審查 | [shared/PROTOCOL.md](../shared/PROTOCOL.md)、[iot/device.flows.json](../iot/device.flows.json) |
 | 網頁控制台 ↔ Node-RED WebSocket 雙向橋接 | 已完成（本機模擬驗證） | [iot/dashboard.flows.json](../iot/dashboard.flows.json)、[dashboard/bridge-state.mjs](../dashboard/bridge-state.mjs) |
-| 正式 s1 三步握手 + v2 觸控接收與雙機路由 | 已同步為觸控 v2，待與視覺端實機對接 | [iot/v1.flows.json](../iot/v1.flows.json)、[iot/local/v1-session.mjs](../iot/local/v1-session.mjs) |
-| Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 範本已完成（A 已於 Pi 5 套用驗證） | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
-| Pi 5（`desk-01`）LED `gpiod` 轉接層 | 轉接程式已完成，待實機確認 chip／OS 後啟用 | [iot/local/v1-executor.mjs](../iot/local/v1-executor.mjs)、[iot/local/v1-device.mjs](../iot/local/v1-device.mjs) |
+| 正式 s1 三步握手 + v2 觸控接收與雙機路由 | 已與視覺端實機對接驗證（2026-12-10～12-11） | [iot/v1.flows.json](../iot/v1.flows.json)、[iot/local/v1-session.mjs](../iot/local/v1-session.mjs) |
+| Pi 5 跨機 Mosquitto 帳密／ACL 範本 | 已於 Pi 5 套用驗證（5 帳號含 `music01`） | [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example)、[iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) |
+| Pi 5（`desk-01`）LED `gpiod` 轉接層 | 已在 Pi 5 `gpiochip0`（GPIO17）實測通過（2026-12-11） | [iot/local/v1-executor.mjs](../iot/local/v1-executor.mjs)、[iot/local/v1-device.mjs](../iot/local/v1-device.mjs) |
 | Pi 4（`light-01`）MG996R 執行端（`press_switch`） | 已在 Pi 4 實測：電池供電、相機按左鍵可驅動馬達（2026-12-10）；推力是否足以切換電燈開關未測 | [iot/local/v1-light-executor.mjs](../iot/local/v1-light-executor.mjs)、[iot/local/v1-light-device.mjs](../iot/local/v1-light-device.mjs) |
-| Pi 4（`music-01`）音響播放執行端（`mpv` IPC） | 已實作並通過軟體模擬驗證，待於 Pi 4 安裝 `mpv` 並放入音訊檔實測 | [iot/local/v1-music-executor.mjs](../iot/local/v1-music-executor.mjs)、[iot/local/v1-music-device.mjs](../iot/local/v1-music-device.mjs) |
+| Pi 4（`music-01`）音響播放執行端（`mpv` IPC） | 已在 Pi 4 以 `mpv`（`alsa/plughw:CARD=Headphones`）實測通過（2026-12-10～12-11） | [iot/local/v1-music-executor.mjs](../iot/local/v1-music-executor.mjs)、[iot/local/v1-music-device.mjs](../iot/local/v1-music-device.mjs) |
 
 ---
 
@@ -200,9 +200,10 @@ npm.cmd --prefix iot/local run v1-session-check
 ---
 
 ## 五、交接待辦清單
-- [ ] 請隊友 A／B 共同審查觸控協定 v2 與 B 端對接實作，並於 Pi 5 實測視覺端（`feature/vision-mqtt`）s1 握手＋v2 觸控端到端串接。
-- [ ] 決定本地 mp3 播放器所在機器與喇叭接法，並將 `music_control` 輸出掛接至實際播放指令。
-- [ ] 補填兩台 Pi 的 OS／RAM／實際主板電源與相機型號至 [docs/HARDWARE.md](HARDWARE.md)。
-- [ ] 於 Pi 5 完成 `GPIO17` 實體 LED 實測並填入 [docs/TESTING.md](TESTING.md)。
+- [x] 觸控協定 v2 與視覺端 s1 握手＋v2 觸控於 Pi 5 實機對接完成（2026-12-10）。
+- [x] 音響與 mp3 播放定案於 Pi 4（`music-01`，`mpv` IPC）並完成右鍵短／長按實測（2026-12-10）。
+- [x] Pi 5 `GPIO17`（`gpiochip0`）實體 LED 實測完成並記入 [docs/TESTING.md](TESTING.md)（2026-12-11）。
 - [x] Pi 4 MG996R 改用電池供電並共地，相機按左鍵可驅動馬達（2026-12-10）。
+- [ ] 審查並合併 PR #13（`feature/press-led` 按下指示燈），並將兩台 Pi 切回最新 `main`（見 [DEMO_CHECKLIST.md](DEMO_CHECKLIST.md)）。
+- [ ] 補填兩台 Pi 的 OS／RAM／實際主板電源與相機型號至 [docs/HARDWARE.md](HARDWARE.md)。
 - [ ] 手持擺臂實際按教室電燈開關，確認推力足夠。

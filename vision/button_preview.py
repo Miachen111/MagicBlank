@@ -74,7 +74,7 @@ def fit_gap_line(points_by_eye):
     return lines
 
 
-def teach_gap(report_paths, layout_path: Path, camera_ids):
+def teach_gap(report_paths, layout_path: Path, camera_ids, shape: ZoneShape = ZoneShape()):
     """以在實體中間線上碰桌的 check_arm_view 報告（建議前、後端各一份）設定中間線，寫回按鈕設定檔。"""
     points = [[], []]
     for path in report_paths:
@@ -88,7 +88,8 @@ def teach_gap(report_paths, layout_path: Path, camera_ids):
             points[eye].append(np.median([(t.left, t.right)[eye] for t in tips], axis=0))
     line = fit_gap_line(points)
     zones = load_layout(layout_path, camera_ids, ZoneShape(kind="circle"))
-    Zones(zones.centers, SIZE, ZoneShape(), line)  # 檢查中間線位於兩鍵之間、預設空白帶不蓋到按鈕中心
+    band_shape = ZoneShape(kind="band", gap=shape.gap, outer=shape.outer, half_height=shape.half_height)
+    Zones(zones.centers, SIZE, band_shape, line)  # 檢查中間線位於兩鍵之間、空白帶不蓋到按鈕中心
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     layout.pop("gap_center", None)
     layout["gap_line"], layout["gap_sources"] = line, [str(p) for p in report_paths]
@@ -226,7 +227,7 @@ def main():
         teach_layout(args.teach, args.layout, ids, args.force)
         return
     if args.teach_gap:
-        teach_gap(args.teach_gap, args.layout, ids)
+        teach_gap(args.teach_gap, args.layout, ids, zone_shape_from_args(args))
         return
     zones = load_layout(args.layout, ids, zone_shape_from_args(args))
     table = TableDisparity.load(args.table, ids, SIZE)

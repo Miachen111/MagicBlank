@@ -55,13 +55,15 @@ def main():
     parser.add_argument("--table", type=Path, default=TABLE_PATH)
     parser.add_argument("--mapping", type=Path, default=Path("data/stereo_mapping.json"))
     parser.add_argument("--max-dy-deviation", type=float, default=25.0)
+    parser.add_argument("--press-ms", type=float, default=TouchConfig().press_ms)
     add_zone_arguments(parser)
     args = parser.parse_args()
     mapping = json.loads(args.mapping.read_text(encoding="utf-8"))
     ids = [mapping[s]["camera_id"] for s in ("left", "right")]
     zones, table = load_layout(args.layout, ids, zone_shape_from_args(args)), TableDisparity.load(args.table, ids, SIZE)
+    config = TouchConfig(press_ms=args.press_ms)
     for path in args.reports:
-        result = replay(json.loads(path.read_text(encoding="utf-8")), zones, table, TouchConfig(),
+        result = replay(json.loads(path.read_text(encoding="utf-8")), zones, table, config,
                         args.max_dy_deviation)
         print(json.dumps(dict(report=str(path), **result), ensure_ascii=False))
 

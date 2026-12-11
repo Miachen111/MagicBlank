@@ -35,7 +35,7 @@ img{display:block;max-width:100%;margin:0 auto}
 <header><span>MagicBlank 視覺預覽（雙目，未接 IoT）</span><a href="/demo" style="color:#6ee7cf">展示頁 →</a><span id="event">連線中…</span><span id="info"></span></header>
 <img src="/stream.mjpg" alt="stereo view">
 <p style="padding:4px 14px;color:#aaa;line-height:1.6">
-NEED_RELEASE 請先抬手（啟動或遺失後）｜HOVER 懸空、可以按｜CANDIDATE 碰到了、確認中（0.1 秒）｜
+NEED_RELEASE 請先抬手（啟動或遺失後）｜HOVER 懸空、可以按｜CANDIDATE 碰到了、確認中（0.05 秒）｜
 PRESSED 已按下、鍵已鎖定｜BLOCKED 在按鈕外碰桌、抬手前都不觸發<br>
 touch_down 按下（只送一次）｜touch_up 放開｜tracking_lost 追蹤遺失、取消這次按壓
 </p>

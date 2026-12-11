@@ -9,6 +9,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -19,7 +20,7 @@ import numpy as np
 
 from .camera import StereoCamera
 from .table_disparity import DEFAULT_PATH as TABLE_PATH, StereoTip, TableDisparity, report_tips
-from .touch_logic import BUTTONS, TouchConfig, TouchStateMachine, Zones
+from .touch_logic import BUTTONS, TouchConfig, TouchStateMachine, Zones, ZoneShape
 
 SIZE = (1640, 1232)  # 與 check_arm_view 採樣設定相同
 DEFAULT_LAYOUT = Path("data/vision-buttons.json")
@@ -32,11 +33,68 @@ STATE_COLORS = {
 }
 
 
-def load_layout(path: Path, camera_ids) -> Zones:
+def load_layout(path: Path, camera_ids, shape: ZoneShape = ZoneShape()) -> Zones:
     layout = json.loads(path.read_text(encoding="utf-8"))
     if layout["camera_ids"] != camera_ids or layout["size"] != list(SIZE):
         raise ValueError("按鈕設定與目前相機或解析度不符，請重新採樣")
-    return Zones(layout["centers"], SIZE)
+    return Zones(layout["centers"], SIZE, shape, layout.get("gap_line"))
+
+
+def zone_shape_from_args(args) -> ZoneShape:
+    return ZoneShape(kind=args.zone_shape, gap=args.zone_gap, outer=args.zone_outer,
+                     half_height=args.zone_half_height)
+
+
+def add_zone_arguments(parser):
+    parser.add_argument("--zone-shape", choices=("band", "circle"), default="band",
+                        help="band：以中間線分成左鍵｜空白帶｜右鍵（預設）；circle：原本的圓形按鈕")
+    defaults = ZoneShape()
+    parser.add_argument("--zone-gap", type=float, default=defaults.gap,
+                        help="中間空白帶寬，單位為兩鍵中心的水平距離")
+    parser.add_argument("--zone-outer", type=float, default=defaults.outer,
+                        help="每鍵往外延伸到中心外多遠（同單位；預設 inf＝到畫面邊界）")
+    parser.add_argument("--zone-half-height", type=float, default=defaults.half_height,
+                        help="離兩鍵中心連線上下各多遠，單位為兩鍵中心距離（預設 inf＝到畫面邊界）")
+
+
+def fit_gap_line(points_by_eye):
+    """每眼的中間線點（原圖像素）→ 每眼兩點表示的直線。一點為垂直線，兩點以上以 x = a·y + b 最小平方擬合。"""
+    lines = []
+    for points in points_by_eye:
+        pts = np.asarray(points, dtype=float)
+        if len(pts) == 1:
+            x, y = pts[0]
+            lines.append([[x, y], [x, y + 1.0]])
+            continue
+        ys = pts[:, 1]
+        if ys.max() - ys.min() < 20:
+            raise ValueError("中間線兩端在畫面上的上下距離太近（< 20 px），請在中間線的前、後兩端各碰一次")
+        a, b = np.polyfit(ys, pts[:, 0], 1)
+        lines.append([[a * ys.min() + b, ys.min()], [a * ys.max() + b, ys.max()]])
+    return lines
+
+
+def teach_gap(report_paths, layout_path: Path, camera_ids, shape: ZoneShape = ZoneShape()):
+    """以在實體中間線上碰桌的 check_arm_view 報告（建議前、後端各一份）設定中間線，寫回按鈕設定檔。"""
+    points = [[], []]
+    for path in report_paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("capture_error"):
+            raise ValueError(f"{path} 擷取失敗：{report['capture_error']}")
+        tips = report_tips(report)
+        if len(tips) < 3:
+            raise ValueError(f"{path} 雙眼指尖少於三對")
+        for eye in (0, 1):
+            points[eye].append(np.median([(t.left, t.right)[eye] for t in tips], axis=0))
+    line = fit_gap_line(points)
+    zones = load_layout(layout_path, camera_ids, ZoneShape(kind="circle"))
+    band_shape = ZoneShape(kind="band", gap=shape.gap, outer=shape.outer, half_height=shape.half_height)
+    Zones(zones.centers, SIZE, band_shape, line)  # 檢查中間線位於兩鍵之間、空白帶不蓋到按鈕中心
+    layout = json.loads(layout_path.read_text(encoding="utf-8"))
+    layout.pop("gap_center", None)
+    layout["gap_line"], layout["gap_sources"] = line, [str(p) for p in report_paths]
+    layout_path.write_text(json.dumps(layout, indent=2), encoding="utf-8")
+    print(json.dumps(dict(layout=str(layout_path), gap_line=np.round(line, 1).tolist())))
 
 
 def teach_layout(reports, out: Path, camera_ids, force: bool):
@@ -95,11 +153,15 @@ def render(pair, zones, tips, pointer_zone, step, info, history, config):
     for eye, frame in enumerate((pair.left, pair.right)):
         image = cv2.resize(frame.image_bgr, (VIEW_W, VIEW_H), interpolation=cv2.INTER_AREA)
         scale = VIEW_W / SIZE[0]
+        outlines = zones.outlines(eye) if zones.shape.kind == "band" else None
         for i, center in enumerate(zones.centers[eye]):
             xy = tuple(np.rint(center * scale).astype(int))
             active = BUTTONS[i] == (step.zone or pointer_zone)
             color = (60, 220, 60) if active and step.state == "pressed" else (0, 220, 255) if active else (255, 195, 70)
-            cv2.circle(image, xy, round(zones.radius[eye] * scale), color, 2)
+            if outlines is None:
+                cv2.circle(image, xy, round(zones.radius[eye] * scale), color, 2)
+            else:
+                cv2.polylines(image, [np.rint(outlines[i] * scale).astype(np.int32)], True, color, 2)
             cv2.putText(image, BUTTONS[i].upper(), xy, cv2.FONT_HERSHEY_SIMPLEX, .5, color, 2)
         if tips[eye] is not None:
             cv2.circle(image, tuple(np.rint(np.asarray(tips[eye]) * scale).astype(int)), 5, (0, 100, 255), -1)
@@ -126,6 +188,9 @@ def main():
     parser.add_argument("--teach", nargs=2, type=Path, metavar=("LEFT_REPORT", "RIGHT_REPORT"),
                         help="以左、右鍵碰桌的 check_arm_view report.json 建立按鈕設定")
     parser.add_argument("--force", action="store_true", help="--teach 時覆寫既有設定")
+    parser.add_argument("--teach-gap", type=Path, nargs="+", metavar="MIDDLE_REPORT",
+                        help="在實體中間線上碰桌的 check_arm_view 報告（建議前、後端各一份）；以它們設定中間線")
+    add_zone_arguments(parser)
     parser.add_argument("--layout", type=Path, default=DEFAULT_LAYOUT)
     parser.add_argument("--table", type=Path, default=TABLE_PATH, help="table_disparity 擬合結果")
     parser.add_argument("--mapping", type=Path, default=Path("data/stereo_mapping.json"))
@@ -153,7 +218,7 @@ def main():
     if args.web is not None:
         args.no_window = True
 
-    if not args.teach and not args.no_window and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    if not (args.teach or args.teach_gap) and not args.no_window and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise ValueError("沒有可用的顯示器（DISPLAY 未設定，常見於 SSH）。"
                          "用筆電瀏覽器看請加 --web 8081；畫面要出現在 Pi 螢幕時先 export DISPLAY=:0；只看 JSON 時加 --no-window。")
     mapping = json.loads(args.mapping.read_text(encoding="utf-8"))
@@ -161,7 +226,10 @@ def main():
     if args.teach:
         teach_layout(args.teach, args.layout, ids, args.force)
         return
-    zones = load_layout(args.layout, ids)
+    if args.teach_gap:
+        teach_gap(args.teach_gap, args.layout, ids, zone_shape_from_args(args))
+        return
+    zones = load_layout(args.layout, ids, zone_shape_from_args(args))
     table = TableDisparity.load(args.table, ids, SIZE)
     config = TouchConfig(args.enter_px, args.exit_px, args.below_px, args.press_ms,
                          args.release_ms, args.lost_tolerance_ms)
@@ -170,7 +238,10 @@ def main():
     history = deque(maxlen=HISTORY)
     print(json.dumps(dict(kind="config", session_id=session_id, touch=vars(config),
                           max_dy_deviation=args.max_dy_deviation, table=str(args.table),
-                          layout=str(args.layout))), flush=True)
+                          layout=str(args.layout),
+                          zone_shape={k: (str(v) if isinstance(v, float) and math.isinf(v) else v)
+                                      for k, v in vars(zones.shape).items()},
+                          gap_line=zones.gap_line.tolist())), flush=True)
 
     from .hand_tracker import HandTracker
     with ExitStack() as stack:

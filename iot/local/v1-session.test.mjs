@@ -130,7 +130,10 @@ test('預設硬體安全模式拒絕 simulated，接受 vision s1 握手與 v2 l
   assert.equal(receiver.receiveTouch(makeTouch('hover', 2)).verdict, 'INFO');
   const first = receiver.receiveTouch(makeTouch('touch_down', 3, { zone: 'left', press_id: 1, height_px: -2.5 }));
   assert.equal(first.verdict, 'WAIT');
-  assert.equal(first.command, null);
+  // 按下指示燈：desk-01 LED 亮（與 light-01 命令分開）
+  assert.equal(first.command.device_id, 'desk-01');
+  assert.equal(first.command.device, 'led');
+  assert.equal(first.command.value, true);
   assert.equal(first.lightCommand.device_id, 'light-01');
   assert.equal(first.lightCommand.device, 'servo');
   assert.equal(first.lightCommand.action, 'press_switch');
@@ -151,6 +154,82 @@ test('預設硬體安全模式拒絕 simulated，接受 vision s1 握手與 v2 l
   const secondState = lightExec.receive(second.lightCommand).state;
   assert.equal(receiver.receiveState(secondState).verdict, 'PASS');
   assert.equal(lightExec.snapshot().executions, 2);
+});
+
+function activeFixture(options = {}) {
+  const f = fixture(options);
+  const ready = f.receiver.receiveHello(makeHello()).ready;
+  f.receiver.receiveAck({
+    schema_version: 1, device_id: 'desk-01', session_id: 'vision-sess-1',
+    source: 'vision', handshake_nonce: ready.handshake_nonce, timestamp_ms: 1,
+  });
+  return f;
+}
+
+test('按下指示燈：touch_down 亮、touch_up 熄、只在狀態改變時送命令，desk-01 回報判 PASS', () => {
+  const { receiver, ledExec } = activeFixture();
+  // 啟動後狀態未知，第一筆 hover 先送熄
+  const hover = receiver.receiveTouch(makeTouch('hover', 1));
+  assert.equal(hover.command.value, false);
+  assert.equal(hover.command.trigger_seq, 1);
+  const offState = ledExec.receive(hover.command).state;
+  assert.equal(receiver.receiveState(offState).verdict, 'PASS');
+  assert.equal(receiver.receiveTouch(makeTouch('hover', 2)).command, null);
+
+  // 右鍵（音樂）按住：亮；按住中 hover 不重送；放開：熄，同時仍有播／暫停
+  const down = receiver.receiveTouch(makeTouch('touch_down', 3, { zone: 'right', press_id: 1 }));
+  assert.equal(down.command.value, true);
+  assert.equal(down.command.action, 'set');
+  assert.equal(down.command.device, 'led');
+  const onState = ledExec.receive(down.command).state;
+  const onRes = receiver.receiveState(onState);
+  assert.equal(onRes.verdict, 'PASS');
+  assert.match(onRes.message, /指示燈已亮/);
+  assert.equal(receiver.snapshot().led, true);
+  assert.equal(receiver.receiveTouch(makeTouch('hover', 4)).command, null);
+  const up = receiver.receiveTouch(makeTouch('touch_up', 5, { zone: 'right', press_id: 1 }));
+  assert.equal(up.musicAction.type, 'play_pause');
+  assert.equal(up.command.value, false);
+  assert.equal(receiver.receiveState(ledExec.receive(up.command).state).verdict, 'PASS');
+  assert.equal(receiver.snapshot().led, false);
+  assert.equal(receiver.snapshot().indicatorOn, false);
+});
+
+test('按下指示燈：tracking_lost 熄、重新連線後先送熄、回報失敗後下一筆重送、可關閉', () => {
+  const { receiver, ledExec } = activeFixture();
+  receiver.receiveTouch(makeTouch('hover', 1));
+  const down = receiver.receiveTouch(makeTouch('touch_down', 2, { zone: 'left', press_id: 1 }));
+  assert.equal(down.command.value, true);
+  const lost = receiver.receiveTouch(makeTouch('tracking_lost', 3, { press_id: 1 }));
+  assert.equal(lost.command.value, false);
+
+  // desk-01 回報 failed：狀態視為未知，下一筆事件再送一次熄
+  const failed = { ...ledExec.receive(lost.command).state };
+  failed.result = 'failed';
+  failed.error = 'DRIVER_ERROR';
+  assert.equal(receiver.receiveState(failed).verdict, 'FAIL');
+  assert.equal(receiver.snapshot().indicatorOn, null);
+  const retry = receiver.receiveTouch(makeTouch('hover', 4));
+  assert.equal(retry.command.value, false);
+  assert.equal(retry.command.trigger_seq, 4);
+
+  // MQTT 斷線後重連並重新握手：第一筆事件先送熄
+  receiver.connectionChanged(false);
+  assert.equal(receiver.snapshot().indicatorOn, null);
+  receiver.connectionChanged(true);
+  const ready = receiver.receiveHello(makeHello({ session_id: 'vision-sess-2' })).ready;
+  receiver.receiveAck({
+    schema_version: 1, device_id: 'desk-01', session_id: 'vision-sess-2',
+    source: 'vision', handshake_nonce: ready.handshake_nonce, timestamp_ms: 2,
+  });
+  const first = receiver.receiveTouch(makeTouch('hover', 1, { session_id: 'vision-sess-2' }));
+  assert.equal(first.command.value, false);
+  assert.equal(first.command.session_id, 'vision-sess-2');
+
+  // pressIndicator:false 時不送任何 desk-01 命令
+  const off = activeFixture({ pressIndicator: false }).receiver;
+  assert.equal(off.receiveTouch(makeTouch('hover', 1)).command, null);
+  assert.equal(off.receiveTouch(makeTouch('touch_down', 2, { zone: 'right', press_id: 1 })).command, null);
 });
 
 test('v2 music_control 短按播／暫停、長按滿 long_press_ms 立刻切歌、放開不再切、lost 取消長按與序列違規拒收', () => {

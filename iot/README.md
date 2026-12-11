@@ -26,9 +26,10 @@
 - **協定依據**：觸控事件 v2、按鈕白名單、設備介面草案 d1（[device-messages.draft.example.json](../shared/device-messages.draft.example.json)）與三步握手草案 s1（[session-handshake.draft.example.json](../shared/session-handshake.draft.example.json)）詳見 [shared/PROTOCOL.md](../shared/PROTOCOL.md)。
 - **`light_toggle`（預設 `left`）**：每次 `touch_down` 送一次 `press_switch` 命令給 `light-01`（MG996R 壓下再回中立）；因教室電燈開關為按一下切換，IoT 層不保存燈狀態。
 - **`music_control`（預設 `right`）**：按住達 `long_press_ms`（預設 `3000`，由設定決定）立刻切下一首；未滿即放開於 `touch_up` 切換播放／暫停；已切歌放開不再切換；`tracking_lost` 立即取消按壓與長按計時。
+- **按下指示燈（任一鍵）**：按壓期間 `desk-01` LED 亮，`touch_up`／`tracking_lost` 時熄；與按鈕功能無關，只在亮滅改變時送 `led set` 命令。預設開啟，Node-RED 啟動前設 `GHOSTTOUCH_PRESS_LED=false` 可關閉。視覺程式整個中斷（不再送事件）時燈會停在最後狀態，直到下一次握手後的第一筆事件。
 - **Node-RED 管理規範**：流程匯出為 `*.flows.json` 納入 Git，嚴禁提交 `flows_cred.json`、密碼或私人設定；整合匯入前先備份既有流程。
 
-完整本機操作與跨機部署步驟見 [本機練習說明](local/README.md) 與 [交接與實機上線手冊](../docs/HANDOVER.md)。**2026-12-10 已在 Pi 4 實測：相機按左鍵 → Node-RED → light-01 → MG996R 按一下（見 [TESTING.md](../docs/TESTING.md)）；實體 LED 與 mp3 播放尚未整合。**
+完整本機操作與跨機部署步驟見 [本機練習說明](local/README.md) 與 [交接與實機上線手冊](../docs/HANDOVER.md)。**2026-12-10 已在 Pi 4 實測：相機按左鍵 → Node-RED → light-01 → MG996R 按一下（見 [TESTING.md](../docs/TESTING.md)）。2026-12-11 已實測按下指示燈：相機按任一鍵 → desk-01 GPIO17 LED 亮、放開熄。**
 
 ---
 

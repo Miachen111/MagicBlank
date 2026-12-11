@@ -68,7 +68,7 @@
 ### 步驟 A：Pi 5（`desk-01`）跨機 MQTT Broker 設定
 1. 在 Pi 5 安裝並確認 `mosquitto` 服務運作。
 2. 複製 [iot/pi/mosquitto.pi.conf.example](../iot/pi/mosquitto.pi.conf.example) 至 `/etc/mosquitto/conf.d/magicblank.conf`，複製 [iot/pi/mosquitto.acl.example](../iot/pi/mosquitto.acl.example) 至 `/etc/mosquitto/acl`。
-3. 依範本註解用 `mosquitto_passwd` 建立五組最小權限帳號：`vision`、`nodered`、`desk01`、`light01`、`music01`，設權限 `640` 後重啟 `mosquitto`。
+3. 依範本註解用 `mosquitto_passwd` 建立五組最小權限帳號：`vision`、`nodered`、`desk01`、`light01`、`music01`，設擁有者 `root:mosquitto` 與權限 `640` 後重啟 `mosquitto`。
 4. 在 Pi 5 的 Node-RED 匯入 [iot/v1.flows.json](../iot/v1.flows.json)，點兩下任一 MQTT 節點 → 點「服務端」旁鉛筆圖示 ✏️（編輯 `v1 Broker`）→ 在「連接」分頁確認 IP／埠、在「安全」分頁填入 `nodered` 帳號與密碼 → 依序按 **更新 → 完成 → 部署**（帳密會存於不進 Git 的 `flows_cred.json`）。
 
 ### 步驟 B：Pi 5（`desk-01`）實體 LED（GPIO17／實體 Pin 11）啟用
@@ -136,7 +136,7 @@
    ```bash
    sudo mosquitto_passwd /etc/mosquitto/passwd music01
    sudo cp iot/pi/mosquitto.acl.example /etc/mosquitto/acl
-   sudo chown mosquitto:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
+   sudo chown root:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
    sudo chmod 640 /etc/mosquitto/passwd /etc/mosquitto/acl
    sudo systemctl reload mosquitto
    ```

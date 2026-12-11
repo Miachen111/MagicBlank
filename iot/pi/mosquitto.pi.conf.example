@@ -9,8 +9,9 @@
 #      sudo mosquitto_passwd /etc/mosquitto/passwd desk01
 #      sudo mosquitto_passwd /etc/mosquitto/passwd light01
 #      sudo mosquitto_passwd /etc/mosquitto/passwd music01
-#   4. sudo chown mosquitto:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
+#   4. sudo chown root:mosquitto /etc/mosquitto/passwd /etc/mosquitto/acl
 #      sudo chmod 640 /etc/mosquitto/passwd /etc/mosquitto/acl
+#      （擁有者保持 root、群組設 mosquitto，避免 mosquitto_passwd 警告非 root 擁有者）
 #   5. sudo systemctl restart mosquitto
 
 listener 1883 0.0.0.0

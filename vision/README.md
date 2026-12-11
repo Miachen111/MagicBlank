@@ -2,7 +2,7 @@
 
 ## 雙按鈕視覺判斷（left／right）
 
-視覺端只判斷「按了 left 還是 right」與按下／放開／追蹤遺失；按鈕功能（燈、音樂）由網頁與 IoT 層設定。碰桌判斷使用雙目視差，不使用毫米：輸出的 `distance_mm` 固定為 null，高度以 `height_px`（原圖視差像素）表示。**已做 Pi 5 本機 Broker 與暫代接收端實測，尚未與 Node-RED 或實體設備整合實測。**
+視覺端只判斷「按了 left 還是 right」與按下／放開／追蹤遺失；按鈕功能（燈、音樂）由網頁與 IoT 層設定。碰桌判斷使用雙目視差，不使用毫米：輸出的 `distance_mm` 固定為 null，高度以 `height_px`（原圖視差像素）表示。**已於 Pi 5 ↔ Pi 4 完成 Node-RED、GPIO17 LED、MG996R 與音響 `mpv` 全流程整合實測（詳見 [docs/TESTING.md](../docs/TESTING.md)）。**
 
 ### 原理：為何是雙目，不是單眼 2D
 

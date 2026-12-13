@@ -49,7 +49,7 @@
 | 0–3 分 | 開手機熱點 → 插電開 Pi 5、Pi 4、音響 → 架相機手臂、貼按鈕膠帶（左右鍵之間留約 5 cm 空白帶） | A：相機、B：Pi 4 與馬達 |
 | 3–6 分 | 筆電 SSH 進 Pi 5 啟動服務（見下方「啟動」視窗 1–3） | A |
 | 3–6 分 | SSH 進 Pi 4 啟動 light-01、music-01（「啟動」視窗 4–5）；把馬達擺到電燈開關上 | B |
-| 6–9 分 | 開預覽網頁確認按鈕框和膠帶對齊；看狀態從灰變黃再變綠 | A |
+| 6–9 分 | 開預覽頁確認按鈕框和膠帶對齊；看狀態從灰變黃再變綠；投影機開展示頁 `/demo` | A |
 | 9–12 分 | 冒煙測試（見下方） | A、B |
 | 12–15 分 | 緩衝。出問題時查「出事怎麼辦」 | |
 
@@ -75,7 +75,11 @@ ssh -t magic@magicblank.local 'sh ~/workspace/MagicBlank/data/start-desk-01.sh'
 ```bash
 ssh -t magic@magicblank.local 'cd ~/workspace/MagicBlank && .venv/bin/python -m vision.button_preview --web 8081 --mqtt'
 ```
-接著用筆電的瀏覽器開 `http://magicblank.local:8081/`。連不到時，**在：Pi 5** 執行 `hostname -I` 查 IP，改開 `http://<IP>:8081/`。
+接著用筆電的瀏覽器開這兩個網址（手機也行，要連同一個熱點）：
+- `http://magicblank.local:8081/`：**預覽頁**。雙目畫面加按鈕框，看追蹤和狀態（灰／黃／綠），布置與除錯用。
+- `http://magicblank.local:8081/demo`：**展示頁**。上台投影給大家看的頁面，從預覽頁右上角「展示頁 →」也能進去。
+
+這兩頁都由這個視窗提供，視窗關掉網頁就會斷。`.local` 連不到時，**在：Pi 5** 執行 `hostname -I` 查 IP，把網址裡的 `magicblank.local` 換成 IP。
 
 **視窗 4：Pi 4 light-01（電燈馬達）**　在：筆電
 ```bash

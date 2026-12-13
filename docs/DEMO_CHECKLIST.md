@@ -61,9 +61,9 @@ Node-RED、desk-01、視覺、music-01 會一直佔著視窗，**不要關掉**�
 
 **視窗 1：Pi 5 確認 Mosquitto，啟動 Node-RED**　在：筆電
 ```bash
-ssh -t magic@magicblank.local 'systemctl is-active mosquitto && sh ~/workspace/MagicBlank/data/start-node-red.sh'
+ssh -t magic@magicblank.local 'echo "Pi 5 IP: $(hostname -I)"; systemctl is-active mosquitto && sh ~/workspace/MagicBlank/data/start-node-red.sh'
 ```
-先印出 `active`，接著看到 `Started flows` 和 `Connected to broker` 才算好。如果印出的不是 `active`，就不會啟動 Node-RED，請 **在：Pi 5** 執行 `sudo systemctl start mosquitto`，再重貼視窗 1。流程已經存在 `data/node-red-local`，不用重新匯入。
+第一行會印出 `Pi 5 IP: 172.20.10.x …`，**把第一個 IP 記下來**，視窗 3 開網頁要用。接著印出 `active`，接著看到 `Started flows` 和 `Connected to broker` 才算好。如果印出的不是 `active`，就不會啟動 Node-RED，請 **在：Pi 5** 執行 `sudo systemctl start mosquitto`，再重貼視窗 1。流程已經存在 `data/node-red-local`，不用重新匯入。
 
 **視窗 2：Pi 5 desk-01 LED**　在：筆電（等視窗 1 好了再貼）
 ```bash
@@ -75,11 +75,13 @@ ssh -t magic@magicblank.local 'sh ~/workspace/MagicBlank/data/start-desk-01.sh'
 ```bash
 ssh -t magic@magicblank.local 'cd ~/workspace/MagicBlank && .venv/bin/python -m vision.button_preview --web 8081 --mqtt'
 ```
-接著用筆電的瀏覽器開這兩個網址（手機也行，要連同一個熱點）：
-- `http://magicblank.local:8081/`：**預覽頁**。雙目畫面加按鈕框，看追蹤和狀態（灰／黃／綠），布置與除錯用。
-- `http://magicblank.local:8081/demo`：**展示頁**。上台投影給大家看的頁面，從預覽頁右上角「展示頁 →」也能進去。
+接著用筆電的瀏覽器開這兩個網址，`<Pi5的IP>` 換成視窗 1 第一行印出的 IP（手機也行，要連同一個熱點）：
+- `http://<Pi5的IP>:8081/`：**預覽頁**。雙目畫面加按鈕框，看追蹤和狀態（灰／黃／綠），布置與除錯用。
+- `http://<Pi5的IP>:8081/demo`：**展示頁**。上台投影給大家看的頁面，從預覽頁右上角「展示頁 →」也能進去。
 
-這兩頁都由這個視窗提供，視窗關掉網頁就會斷。`.local` 連不到時，**在：Pi 5** 執行 `hostname -I` 查 IP，把網址裡的 `magicblank.local` 換成 IP。
+**用 IP，不要用 `magicblank.local`**：12/14 實測時，瀏覽器用 `.local` 打不開，改用 IP 就可以了。網址開頭的 `http://` 要自己打，瀏覽器自動改成 `https://` 時會打不開。熱點每次給的 IP 可能不同，所以每次都以視窗 1 印出的 IP 為準。
+
+這兩頁都由這個視窗提供，視窗關掉網頁就會斷。
 
 **視窗 4：Pi 4 light-01（電燈馬達）**　在：筆電
 ```bash

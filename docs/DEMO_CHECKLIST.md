@@ -8,11 +8,11 @@
 
 | 標示 | 意思 | 怎麼到那裡 | 提示字元長這樣 |
 |---|---|---|---|
-| **在：筆電** | 筆電自己的終端機（Windows 用 PowerShell 或 Windows Terminal，macOS 用「終端機」） | 直接開 | 依筆電而定 |
+| **在：筆電** | 筆電自己的終端機：Windows 按開始鍵搜尋「PowerShell」打開。**不是 VS Code 的終端機**，VS Code 遠端連進 Pi 5 時，它的終端機其實是 Pi 5 | 直接開 | `PS C:\Users\…>` |
 | **在：Pi 5** | Pi 5 的終端機 | 在筆電執行 `ssh magic@magicblank.local`，或直接用 Pi 5 的螢幕鍵盤 | `magic@magicblank:~ $` |
 | **在：Pi 4** | Pi 4 的終端機 | 在筆電執行 `ssh mmm@rpi113403004.local`，或直接用 Pi 4 的螢幕鍵盤 | `mmm@rpi113403004:~ $` |
 
-貼之前先看一眼提示字元，確認自己在對的機器上。筆電第一次 SSH 到某台 Pi 時會問 `Are you sure you want to continue connecting`，輸入 `yes`。這一步要在家先做完，現場才不會卡住。
+貼之前先看一眼提示字元，確認自己在對的機器上。12/14 已確認 Windows 筆電可以用 `magicblank.local`、`rpi113403004.local` 這兩個名字 SSH 連到兩台 Pi；連 Pi 4 要用 `mmm` 帳號的密碼，事前跟 B 確認。筆電第一次 SSH 到某台 Pi 時會問 `Are you sure you want to continue connecting`，輸入 `yes`。這一步要在家先做完，現場才不會卡住。
 
 ## 前一天（在家完成）
 
@@ -79,7 +79,7 @@ ssh -t magic@magicblank.local 'cd ~/workspace/MagicBlank && .venv/bin/python -m 
 - `http://<Pi5的IP>:8081/`：**預覽頁**。雙目畫面加按鈕框，看追蹤和狀態（灰／黃／綠），布置與除錯用。
 - `http://<Pi5的IP>:8081/demo`：**展示頁**。上台投影給大家看的頁面，從預覽頁右上角「展示頁 →」也能進去。
 
-**用 IP，不要用 `magicblank.local`**：12/14 實測時，瀏覽器用 `.local` 打不開，改用 IP 就可以了。網址開頭的 `http://` 要自己打，瀏覽器自動改成 `https://` 時會打不開。熱點每次給的 IP 可能不同，所以每次都以視窗 1 印出的 IP 為準。
+**用 IP，不要用 `magicblank.local`**：12/14 實測時，Windows 把 `magicblank.local` 解析成 IPv6 位址，但這個網頁只接受 IPv4 連線，所以打不開；改用 IP 就可以了。SSH 有支援 IPv6，所以 SSH 用 `.local` 沒問題。網址開頭的 `http://` 要自己打，瀏覽器自動改成 `https://` 時會打不開。熱點每次給的 IP 可能不同，所以每次都以視窗 1 印出的 IP 為準。
 
 這兩頁都由這個視窗提供，視窗關掉網頁就會斷。
 

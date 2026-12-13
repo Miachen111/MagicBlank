@@ -42,8 +42,6 @@
 
 Node-RED、desk-01、視覺、music-01 會一直佔著視窗，**不要關掉**，也不要在同一個視窗貼下一塊。每塊第一行是 SSH，會先問那台 Pi 的登入密碼。
 
-Pi 4 的登入名稱、主機名稱與專案路徑還沒確認，下面先寫成 `<Pi4使用者>@<Pi4主機>`、`<Pi4專案路徑>`，**前一天要換成實際值**，之後就不用再改。
-
 **視窗 1：Pi 5 確認 Mosquitto，啟動 Node-RED**
 ```bash
 ssh -t magic@magicblank.local 'systemctl is-active mosquitto && sh ~/workspace/MagicBlank/data/start-node-red.sh'
@@ -64,13 +62,13 @@ ssh -t magic@magicblank.local 'cd ~/workspace/MagicBlank && .venv/bin/python -m 
 
 **視窗 4：Pi 4 light-01（電燈馬達）**
 ```bash
-ssh -t <Pi4使用者>@<Pi4主機> 'cd <Pi4專案路徑> && sh data/start-light-01.sh && tail -n 5 data/logs/light-01.log'
+ssh -t mmm@rpi113403004.local 'cd ~/workspace/MagicBlank && sh data/start-light-01.sh && tail -n 5 data/logs/light-01.log'
 ```
 最後幾行要有 `READY`。**12/10 曾因忘了啟動，導致左鍵馬達不動。**
 
 **視窗 5：Pi 4 music-01（音響）**
 ```bash
-ssh -t <Pi4使用者>@<Pi4主機> 'sh <Pi4專案路徑>/data/start-music-01.sh'
+ssh -t mmm@rpi113403004.local 'sh ~/workspace/MagicBlank/data/start-music-01.sh'
 ```
 看到 `READY`。
 

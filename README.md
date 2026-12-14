@@ -2,9 +2,58 @@
 
 Touch the Invisible.
 
-MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，將桌面上的固定區域作為虛擬按鈕，再由 IoT 層映射為設備操作。專案內的 GhostTouch 名稱用於既有協定與 MQTT topic。
+### 啟動（全部在筆電上打：每一塊開一個新的終端機視窗，整塊複製貼上）
 
-> **目前狀態**：已完成 Pi 5 ↔ Pi 4 全流程實機整合與錄影實測（相機雙目視差左右鍵碰桌 → MQTT s1 握手＋觸控 v2 → Node-RED → Pi 5 GPIO17 按下指示燈、Pi 4 MG996R 電燈開關與 Pi 4 `mpv` 音響播音樂；詳見 [測試與量測紀錄](docs/TESTING.md) 與 [設計決定紀錄](docs/DECISIONS.md)）。亦備妥離線協定檢查與模擬工具、[雙鍵網頁控制台](dashboard/README.md)、[本機 MQTT／Node-RED 練習環境](iot/local/README.md) 與 [上台前檢查清單](docs/DEMO_CHECKLIST.md)。公制深度校正、擺臂固定機構與共用網路強密碼不在本次原型範圍內。
+下面五塊都是 **在：筆電**。每塊開頭就是 `ssh`，會自己連到對的 Pi 去執行，不用先 SSH 進去。執行時會先問那台 Pi 的登入密碼。
+
+Node-RED、desk-01、視覺、music-01 會一直佔著視窗，**不要關掉**，也不要在同一個視窗貼下一塊。light-01（視窗 4）例外：它在 Pi 4 背景執行，貼完印出 log 就會自己回到提示字元，那個視窗可以關。
+
+**視窗 1：Pi 5 確認 Mosquitto，啟動 Node-RED**　在：筆電
+```bash
+ssh -t magic@magicblank.local 'echo "Pi 5 IP: $(hostname -I)"; systemctl is-active mosquitto && sh ~/workspace/MagicBlank/data/start-node-red.sh'
+```
+第一行會印出 `Pi 5 IP: 172.20.10.x …`，**把第一個 IP 記下來**，視窗 3 開網頁要用。接著印出 `active`，接著看到 `Started flows` 和 `Connected to broker` 才算好。如果印出的不是 `active`，就不會啟動 Node-RED，請 **在：Pi 5** 執行 `sudo systemctl start mosquitto`，再重貼視窗 1。流程已經存在 `data/node-red-local`，不用重新匯入。
+
+**視窗 2：Pi 5 desk-01 LED**　在：筆電（等視窗 1 好了再貼）
+```bash
+ssh -t magic@magicblank.local 'sh ~/workspace/MagicBlank/data/start-desk-01.sh'
+```
+看到 `READY … driver=gpio_commanded`。
+
+**視窗 3：Pi 5 視覺**　在：筆電
+```bash
+ssh -t magic@magicblank.local 'cd ~/workspace/MagicBlank && .venv/bin/python -m vision.button_preview --web 8081 --mqtt'
+```
+接著用筆電的瀏覽器開這兩個網址，`<Pi5的IP>` 換成視窗 1 第一行印出的 IP（手機也行，要連同一個熱點）：
+- `http://<Pi5的IP>:8081/`：**預覽頁**。雙目畫面加按鈕框，看追蹤和狀態（灰／黃／綠），布置與除錯用。
+- `http://<Pi5的IP>:8081/demo`：**展示頁**。上台投影給大家看的頁面，從預覽頁右上角「展示頁 →」也能進去。
+
+**用 IP，不要用 `magicblank.local`**：12/14 實測時，Windows 把 `magicblank.local` 解析成 IPv6 位址，但這個網頁只接受 IPv4 連線，所以打不開；改用 IP 就可以了。SSH 有支援 IPv6，所以 SSH 用 `.local` 沒問題。網址開頭的 `http://` 要自己打，瀏覽器自動改成 `https://` 時會打不開。熱點每次給的 IP 可能不同，所以每次都以視窗 1 印出的 IP 為準。
+
+這兩頁都由這個視窗提供，視窗關掉網頁就會斷。
+
+**視窗 4：Pi 4 light-01（電燈馬達）**　在：筆電
+```bash
+ssh -t mmm@rpi113403004.local 'cd ~/workspace/MagicBlank && if pgrep -f "[v]1-light-device" >/dev/null; then echo "light-01 已在執行，不重複啟動"; else sh data/start-light-01.sh; sleep 3; fi; tail -n 5 data/logs/light-01.log'
+```
+最後幾行要有 `READY`，接著出現 `Connection to rpi113403004.local closed.` 是正常的。**12/10 曾因忘了啟動，導致左鍵馬達不動。**
+
+> `start-light-01.sh` 每執行一次就會在背景多開一個 light-01，它本身不會先檢查。這一塊會先檢查，已經在跑就不再啟動。12/14 曾因重複執行，同時跑了 3 個，都在控制同一個 GPIO13。**不要直接重複執行 `start-light-01.sh`。**
+>
+> 要重開 light-01（例如改了設定），**在：筆電** 貼下面這塊，它會先停掉所有舊的再啟動 1 個，最後列出的程序應該只有一行：
+> ```bash
+> ssh -t mmm@rpi113403004.local 'pkill -f "[v]1-light-device"; sleep 2; cd ~/workspace/MagicBlank && sh data/start-light-01.sh; sleep 3; pgrep -af "[v]1-light-device"; tail -n 5 data/logs/light-01.log'
+> ```
+> 樣式要寫成 `[v]1-light-device`。寫成 `v1-light-device` 會比對到這條 SSH 指令自己，把連線砍掉。
+
+**視窗 5：Pi 4 music-01（音響）**　在：筆電
+```bash
+ssh -t mmm@rpi113403004.local 'sh ~/workspace/MagicBlank/data/start-music-01.sh'
+```
+看到 `READY`。
+
+> 視窗 1、2、3、5 被關掉或 SSH 斷線時，那個程式也會跟著停。重貼同一塊即可，但不要在 demo 途中重開視窗 1 或視窗 3（見「上台時注意」）。
+
 
 ---
 
@@ -26,42 +75,6 @@ MagicBlank 是兩人、三週的課程原型，目標是以相機追蹤手指，
 | [docs/TESTING.md](docs/TESTING.md) | 既有硬體實測結果與量測紀錄模板 |
 | `data/`、`models/` | 本機影像、校正資料與模型（不提交 Git） |
 
----
-
-## 第一次使用：依任務選擇入口
-
-| 想做的事情 | 準備與入口 |
-| --- | --- |
-| 了解事件格式或改文件 | 不需第三方套件；閱讀 [shared/PROTOCOL.md](shared/PROTOCOL.md) |
-| 不接相機，先跑離線檢查與模擬 | 準備 Python／Node.js 後，執行下方「離線檢查與模擬」 |
-| 跑本機 MQTT／Node-RED／網頁控制台 | 參考 [終端機速查表](docs/TERMINAL_CHEATSHEET.md) 與 [本機練習指南](iot/local/README.md) |
-| 用 Windows 相機看食指或測捏合 | 建立虛擬環境 → 安裝 `requirements-vision.txt` → 準備模型 → 執行測試程式 |
-| 在 Windows 做離線雙目校正 | 使用獨立環境安裝 `requirements-calibration.txt`，依 [雙目校正指南](docs/STEREO_CALIBRATION.md) 操作 |
-| 在 Pi 擷取雙目影像 | 先讀 [相機設定](docs/CAMERA_SETUP.md) 與 [依賴分流](vision/DEPENDENCIES.md)，確認系統、接線與左右相機身分 |
-| 在 Pi 測指尖高度與雙鍵碰桌 | 準備桌面視差檔與按鈕設定後，依 [視覺模組說明](vision/README.md) 執行 |
-
-以下 PowerShell 指令皆從專案根目錄執行。若要修改檔案，先依下一節建立分支；只執行現有工具可直接準備環境。
-
----
-
-## 開發前：建立工作分支
-
-先確認目前分支與修改。若有未提交工作，先確認歸屬並保存，再切換分支或更新 `main`：
-
-```powershell
-git status
-git branch --show-current
-```
-
-工作目錄乾淨時，從更新後的 `main` 建立分支（以下以整理文件為例）：
-
-```powershell
-git switch main
-git pull --ff-only origin main
-git switch -c docs/development-setup
-```
-
-若已在正確起點，只需 `git switch -c <分支名稱>`；既有分支可用 `git switch <分支名稱>` 切回。`--ff-only` 若失敗，先確認本機與遠端差異，不強制覆蓋或重設歷史。
 
 ---
 
@@ -106,62 +119,3 @@ VS Code 請使用 `Python: Select Interpreter` 選取同一環境。若 PowerShe
 
 僅食指追蹤與捏合測試需要 `hand_landmarker.task`；離線事件模擬與雙目校正不需要。取得方式見 [vision/README.md](vision/README.md)。執行根目錄測試時，將模型置於 `test_webcam.py`、`test_pinch.py` 同目錄（或以 `--model` 指定路徑）；模型不隨程式自動下載，也不提交 Git。
 
----
-
-## 執行與檢查
-
-### 離線檢查與模擬（不開相機、不需硬體）
-
-```powershell
-# 1. Python 協定與草案檢查（通過時印出三行 PASS）
-python tools/check_contract.py
-python tools/simulate_touch.py
-python -m unittest discover -s tools -p "test_*.py" -v
-
-# 2. Node.js IoT 與控制台邏輯測試（需 Node.js >= 22.9）
-node --test iot/simulation.test.mjs iot/local/mapping.test.mjs iot/local/command-tracker.test.mjs iot/local/dashboard-bridge.test.mjs iot/local/mock-device.test.mjs iot/local/v1-session.test.mjs dashboard/bridge-state.test.mjs dashboard/demo-logic.test.mjs
-```
-
-`simulate_touch.py` 會輸出四筆 `schema_version=2`、`source=simulated` 的模擬 JSON 事件（`hover`、`touch_down`、`touch_up`、`tracking_lost`），不連接 MQTT 或操作 GPIO。
-
-### Windows 食指追蹤與捏合
-
-安裝視覺依賴並放好模型後，先做不開攝影機的環境檢查：
-
-```powershell
-python test_webcam.py --check
-```
-
-要觀察真實畫面時，以下兩個程式擇一執行：
-
-```powershell
-# 顯示食指尖；視窗按 q、Q 或 Esc 結束
-python test_webcam.py
-
-# 測試捏合；視窗按小寫 q 結束
-python test_pinch.py
-```
-
-相機權限、編號與人工驗證步驟見 [Windows 測試指南](docs/WEBCAM_TEST.md)。
-
-### Pi 雙目擷取與校正
-
-依 [相機設定](docs/CAMERA_SETUP.md) → [雙目校正指南](docs/STEREO_CALIBRATION.md) → [視覺模組說明](vision/README.md) 順序準備。現有雙目視差工具使用像素高度差，不代表已完成公制毫米深度校正或實體設備整合。
-
----
-
-## 完成修改：驗證與提交
-
-開始修改前請閱讀 [AGENTS.md](AGENTS.md)、相關模組 README、[事件協定](shared/PROTOCOL.md) 與 [交接手冊](docs/HANDOVER.md)。修改 `shared`、`tools`、`iot` 或 `dashboard` 時，請執行上方對應的離線檢查與單元測試。
-
-提交前檢查差異，只加入本次任務相關檔案：
-
-```powershell
-git diff --check
-git status
-git add <本次修改的檔案>
-git diff --cached
-git commit -m "docs: 說明本次改動"
-```
-
-推送後開 PR，說明改動、驗證結果與限制，交由另一位組員審查（AI 產出的修改同樣需經審查）。不直接合併或推送 `main`；不提交虛擬環境、模型、影像、密碼或憑證。
